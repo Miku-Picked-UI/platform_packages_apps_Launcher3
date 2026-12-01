@@ -330,6 +330,7 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Thunk
     Workspace<?> mWorkspace;
+    private com.android.launcher3.picked.SearchPillController mSearchPill;
     private PaginationArrow mLeftArrow;
     private PaginationArrow mRightArrow;
 
@@ -1324,6 +1325,8 @@ public class Launcher extends StatefulActivity<LauncherState>
                 !shouldEnableMouseInteractionChanges(mWorkspace.getContext()));
         mWorkspace.getPageIndicator().setPaintColor(Themes.getAttrBoolean(
                 this, R.attr.isWorkspaceDarkText) ? Color.BLACK : Color.WHITE);
+        mSearchPill = com.android.launcher3.picked.SearchPillController.attach(
+                this, mDragLayer, mWorkspace);
 
         mDepthBlurTargets = List.of(mWorkspace, mHotseat);
 
@@ -1739,6 +1742,10 @@ public class Launcher extends StatefulActivity<LauncherState>
         // changes while launcher is still loading.
         getRootView().getViewTreeObserver().removeOnPreDrawListener(mOnInitialBindListener);
         mOverlayManager.onActivityDestroyed();
+        if (mSearchPill != null) {
+            mSearchPill.destroy();
+            mSearchPill = null;
+        }
         PillColorProvider.getInstance(mWorkspace.getContext()).unregisterObserver();
     }
 
