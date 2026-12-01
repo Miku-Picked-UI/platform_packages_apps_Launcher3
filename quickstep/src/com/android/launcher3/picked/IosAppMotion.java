@@ -118,7 +118,18 @@ public final class IosAppMotion {
         double hold = opening ? 0.12 : 0.17;
         double boost = ease(phase / 0.06) * (1.0 - ease((phase - hold) / 0.40));
         if (boost <= 0.001 || maxRadius <= baseRadius) return baseRadius;
-        return (float) (baseRadius + (maxRadius - baseRadius) * boost * 0.45);
+        return (float) (baseRadius + (maxRadius - baseRadius) * boost * 0.85);
+    }
+
+    /**
+     * Genie horizontal funnel shear toward the launching icon (derived from Ba31kGenieMotion
+     * anchor shift): tilts the window toward its icon mid-flight, then settles to 0.
+     */
+    public static float genieSkewX(float iconCenterX, float screenWidth, float progress) {
+        if (screenWidth <= 1f || progress <= 0.005f || progress >= 0.995f) return 0f;
+        float anchor = Math.max(-0.5f, Math.min(0.5f, (iconCenterX / screenWidth) - 0.5f));
+        double env = ease(progress / 0.12) * (1.0 - ease((progress - 0.15) / 0.65));
+        return (float) (-anchor * env * 0.28);
     }
 
     private static double ease(double value) {
@@ -182,7 +193,7 @@ public final class IosAppMotion {
             if (input >= 1.0f) return 1.0f;
             double val = evaluateRaw(input * mDurationSec) * mEndNormalization;
             if (!Double.isFinite(val)) return input;
-            return (float) Math.max(0.0, Math.min(1.0, val));
+            return (float) Math.max(0.0, Math.min(1.08, val));
         }
 
         private double evaluateRaw(double seconds) {

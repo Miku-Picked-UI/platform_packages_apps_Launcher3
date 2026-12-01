@@ -962,10 +962,12 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         final Interpolator openInterp;
         final Interpolator openXInterp;
         final Interpolator openYInterp;
+        final long openDuration;
         if (iosMotion) {
             com.android.launcher3.picked.IosAppMotion.SpringCurve spring =
                     com.android.launcher3.picked.IosAppMotion.openSpring(mLauncher);
             openInterp = spring;
+            openDuration = spring.getDurationMs();
             if (com.android.launcher3.picked.IosAppMotion.isArcEnabled(mLauncher)) {
                 openXInterp = com.android.launcher3.picked.IosAppMotion.arcX(spring);
                 openYInterp = com.android.launcher3.picked.IosAppMotion.arcY(spring);
@@ -977,7 +979,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             openInterp = mOpeningInterpolator;
             openXInterp = mOpeningXInterpolator;
             openYInterp = mOpeningInterpolator;
+            openDuration = APP_LAUNCH_DURATION;
         }
+        appAnimator.setDuration(openDuration);
 
         MultiValueUpdateListener listener = new MultiValueUpdateListener() {
             FloatProp mDx = new FloatProp(0, prop.dX, openXInterp);
@@ -1031,18 +1035,18 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                             dragLayerBounds[0], dragLayerBounds[1], hasSplashScreen,
                             floatingView.isDifferentFromAppIcon());
                     mCropRectCenterY = new FloatProp(prop.cropCenterYStart, prop.cropCenterYEnd,
-                            mOpeningInterpolator);
+                            openInterp);
                     mCropRectHeight = new FloatProp(prop.cropHeightStart, prop.cropHeightEnd,
-                            mOpeningInterpolator);
-                    mDy = new FloatProp(0, prop.dY, mOpeningInterpolator);
+                            openInterp);
+                    mDy = new FloatProp(0, prop.dY, openYInterp);
                     mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
-                            prop.finalAppIconScale, mOpeningInterpolator);
-                    float interpolatedPercent = mOpeningInterpolator.getInterpolation(percent);
+                            prop.finalAppIconScale, openInterp);
+                    float interpolatedPercent = openInterp.getInterpolation(percent);
                     mCropRectHeight.value = Utilities.mapRange(interpolatedPercent,
                             prop.cropHeightStart, prop.cropHeightEnd);
                     mCropRectCenterY.value = Utilities.mapRange(interpolatedPercent,
                             prop.cropCenterYStart, prop.cropCenterYEnd);
-                    mDy.value = Utilities.mapRange(interpolatedPercent, 0, prop.dY);
+                    mDy.value = Utilities.mapRange(openYInterp.getInterpolation(percent), 0, prop.dY);
                     mIconScaleToFitScreen.value = Utilities.mapRange(interpolatedPercent,
                             prop.initialAppIconScale, prop.finalAppIconScale);
                 }
@@ -1106,6 +1110,16 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                     if (target.mode == MODE_OPENING) {
                         matrix.setScale(scale, scale);
+                        if (iosMotion && rotationChange == 0) {
+                            float skewX = com.android.launcher3.picked.IosAppMotion.genieSkewX(
+                                    launcherIconBounds.centerX() + dragLayerBounds[0],
+                                    mDeviceProfile.getDeviceProperties().getWidthPx(),
+                                    percent);
+                            if (Math.abs(skewX) > 0.0005f) {
+                                matrix.postSkew(skewX, 0f,
+                                        scaledCropWidth * 0.5f, scaledCropHeight * 0.5f);
+                            }
+                        }
                         if (rotationChange == 1) {
                             matrix.postTranslate(windowTransY0,
                                     mDeviceProfile.getDeviceProperties().getWidthPx() - (windowTransX0 + scaledCropWidth));
