@@ -519,7 +519,18 @@ public class RectFSpringAnim extends ReleaseCheck {
                     ? rp.getFloat(R.dimen.swipe_up_rect_scale_higher_stiffness)
                     : rp.getFloat(R.dimen.swipe_up_rect_scale_stiffness);
 
-            if (QuickstepTransitionManager.cosExperience(context)) {
+            if (com.android.launcher3.picked.IosAppMotion.isEnabled(context)) {
+                // [Miku-Picked UI / iOneUi] ba31k iOS 27 / CPI Genie closing springs.
+                float k = com.android.launcher3.picked.IosAppMotion.closeStiffness(context);
+                float d = com.android.launcher3.picked.IosAppMotion.closeDamping(context);
+                stiffnessX = k;
+                dampingX = d;
+                stiffnessY = k * 0.85f;
+                dampingY = d;
+                rectStiffness = k;
+                rectDamping = d;
+                cos = true;
+            } else if (QuickstepTransitionManager.cosExperience(context)) {
                 // [PenguinOS] ColorOS 17 flies a closing window home at about 18 rad/s for size
                 // and x, y a little softer, measured from its SurfaceFlinger layers. It lands on
                 // the icon with a bounce of a fixed size: the icon passes about 6dp beyond its

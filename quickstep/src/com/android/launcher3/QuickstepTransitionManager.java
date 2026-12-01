@@ -956,31 +956,54 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 : 0f;
         final float finalShadowRadius = appTargetsAreTranslucent ? 0 : mMaxShadowRadius;
 
+        final boolean iosMotion = com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher);
+        final boolean iosDroplet = iosMotion
+                && com.android.launcher3.picked.IosAppMotion.isDropletEnabled(mLauncher);
+        final Interpolator openInterp;
+        final Interpolator openXInterp;
+        final Interpolator openYInterp;
+        if (iosMotion) {
+            com.android.launcher3.picked.IosAppMotion.SpringCurve spring =
+                    com.android.launcher3.picked.IosAppMotion.openSpring(mLauncher);
+            openInterp = spring;
+            if (com.android.launcher3.picked.IosAppMotion.isArcEnabled(mLauncher)) {
+                openXInterp = com.android.launcher3.picked.IosAppMotion.arcX(spring);
+                openYInterp = com.android.launcher3.picked.IosAppMotion.arcY(spring);
+            } else {
+                openXInterp = spring;
+                openYInterp = spring;
+            }
+        } else {
+            openInterp = mOpeningInterpolator;
+            openXInterp = mOpeningXInterpolator;
+            openYInterp = mOpeningInterpolator;
+        }
+
         MultiValueUpdateListener listener = new MultiValueUpdateListener() {
-            FloatProp mDx = new FloatProp(0, prop.dX, mOpeningXInterpolator);
-            FloatProp mDy = new FloatProp(0, prop.dY, mOpeningInterpolator);
+            FloatProp mDx = new FloatProp(0, prop.dX, openXInterp);
+            FloatProp mDy = new FloatProp(0, prop.dY, openYInterp);
 
             FloatProp mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
-                    prop.finalAppIconScale, mOpeningInterpolator);
-            // [PenguinOS] With ColorOS motion the icon hands over to the window at once.
-            FloatProp mIconAlpha = new FloatProp(prop.iconAlphaStart, 0f, mCosLaunch
+                    prop.finalAppIconScale, openInterp);
+            // [PenguinOS / iOneUi] With ColorOS or iOS motion the icon hands over to the window at once.
+            FloatProp mIconAlpha = new FloatProp(prop.iconAlphaStart, 0f, (mCosLaunch || iosMotion)
                     ? clampToDuration(LINEAR, 0, COS_LAUNCH_ALPHA_DURATION, APP_LAUNCH_DURATION)
                     : clampToDuration(LINEAR, APP_LAUNCH_ALPHA_START_DELAY,
                             APP_LAUNCH_ALPHA_DURATION, APP_LAUNCH_DURATION));
 
             FloatProp mWindowRadius = new FloatProp(initialWindowRadius,
-                    getWindowCornerRadius(mLauncher), mOpeningInterpolator);
+                    getWindowCornerRadius(mLauncher), openInterp);
             FloatProp mShadowRadius = new FloatProp(0, finalShadowRadius,
-                    mOpeningInterpolator);
+                    openInterp);
 
             FloatProp mCropRectCenterX = new FloatProp(prop.cropCenterXStart, prop.cropCenterXEnd,
-                    mOpeningInterpolator);
+                    openInterp);
             FloatProp mCropRectCenterY = new FloatProp(prop.cropCenterYStart, prop.cropCenterYEnd,
-                    mOpeningInterpolator);
+                    openInterp);
             FloatProp mCropRectWidth = new FloatProp(prop.cropWidthStart, prop.cropWidthEnd,
-                    mOpeningInterpolator);
+                    openInterp);
             FloatProp mCropRectHeight = new FloatProp(prop.cropHeightStart, prop.cropHeightEnd,
-                    mOpeningInterpolator);
+                    openInterp);
 
             FloatProp mNavFadeOut = new FloatProp(1f, 0f, clampToDuration(
                     NAV_FADE_OUT_INTERPOLATOR, 0, ANIMATION_NAV_FADE_OUT_DURATION,
@@ -1098,12 +1121,18 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                             matrix.postTranslate(windowTransX0, windowTransY0);
                         }
 
+                        float effectiveRadius = iosDroplet
+                                ? com.android.launcher3.picked.IosAppMotion.dropletRadius(
+                                        mWindowRadius.value,
+                                        Math.min(windowCropWidth, windowCropHeight) * 0.5f,
+                                        percent, true)
+                                : mWindowRadius.value;
                         floatingView.update(mIconAlpha.value, floatingIconBounds, percent, 0f,
-                                mWindowRadius.value * scale, true /* isOpening */);
+                                effectiveRadius * scale, true /* isOpening */);
                         builder.setMatrix(matrix)
                                 .setWindowCrop(crop)
                                 .setAlpha(1f - mIconAlpha.value)
-                                .setCornerRadius(mWindowRadius.value)
+                                .setCornerRadius(effectiveRadius)
                                 .setShadowRadius(mShadowRadius.value);
                     } else if (target.mode == MODE_CLOSING) {
                         if (target.localBounds != null) {
