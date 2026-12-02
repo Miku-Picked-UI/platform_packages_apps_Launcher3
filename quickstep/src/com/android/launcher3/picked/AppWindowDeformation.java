@@ -55,6 +55,23 @@ public final class AppWindowDeformation {
         return maxHoriz * width >= 0.35f;
     }
 
+    /** Smoothly relaxes {@code src} toward {@link #IDENTITY} by {@code remain} in [0..1]. */
+    public static AppWindowDeformation lerpToIdentity(AppWindowDeformation src, float remain) {
+        if (src == null || src == IDENTITY || !Float.isFinite(remain) || remain <= 0.004f) {
+            return IDENTITY;
+        }
+        if (remain >= 0.999f) {
+            return src;
+        }
+        return new AppWindowDeformation(
+                src.topOffset * remain,
+                src.bottomOffset * remain,
+                1.0f + (src.topWidth - 1.0f) * remain,
+                1.0f + (src.bottomWidth - 1.0f) * remain,
+                0.5f + (src.topCenter - 0.5f) * remain,
+                0.5f + (src.bottomCenter - 0.5f) * remain);
+    }
+
     public void writeMatrix(float[] out, float left, float top, float width, float height) {
         float topFactor = 1.0f / topWidth;
         float bottomFactor = 1.0f / bottomWidth;

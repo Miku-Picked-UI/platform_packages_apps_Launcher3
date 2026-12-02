@@ -44,6 +44,7 @@ public final class GenieWarpOverlayView extends View {
     private final float[] mScratch16 = new float[16];
     private final RectF mDrawRect = new RectF();
     private final Rect mSrcRect = new Rect();
+    private final Rect mContentCrop = new Rect();
     private final Path mClipPath = new Path();
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
@@ -256,10 +257,17 @@ public final class GenieWarpOverlayView extends View {
         }
     }
 
+    public boolean updateFrame(
+            RectF rect, float openFraction, float baseCornerRadius, float alpha) {
+        return updateFrame(rect, null, openFraction, baseCornerRadius, alpha);
+    }
+
     /**
      * Updates the current animation frame.
      *
-     * @param rect             Window bounds in DragLayer coordinates.
+     * @param rect             Visible cropped window bounds in DragLayer coordinates.
+     * @param contentCrop      Optional source crop within the captured full-window buffer so the
+     *                         overlay aligns 1:1 with the real SurfaceControl crop during open.
      * @param openFraction     0 = icon size, 1 = full screen (works for both open and close).
      * @param baseCornerRadius Base corner radius in DragLayer pixels.
      * @param alpha            Target window alpha in [0, 1].
@@ -267,11 +275,16 @@ public final class GenieWarpOverlayView extends View {
      *         should hide the real SurfaceControl leash ({@code alpha = 0}) for this frame.
      */
     public boolean updateFrame(
-            RectF rect, float openFraction, float baseCornerRadius, float alpha) {
+            RectF rect, Rect contentCrop, float openFraction, float baseCornerRadius, float alpha) {
         if (mDetached || rect == null || rect.width() < 1f || rect.height() < 1f) {
             return false;
         }
         mDrawRect.set(rect);
+        if (contentCrop != null && contentCrop.width() > 0 && contentCrop.height() > 0) {
+            mContentCrop.set(contentCrop);
+        } else {
+            mContentCrop.setEmpty();
+        }
         mDrawAlpha = Math.max(0f, Math.min(1f, alpha));
         mLastOpenFraction = Math.max(0f, Math.min(1f, openFraction));
 
@@ -287,7 +300,15 @@ public final class GenieWarpOverlayView extends View {
                 mOpening,
                 System.nanoTime());
 
-        if (def != null && def.isVisible(rect.width(), rect.height())) {
+        // On app open, smoothly relax Genie warp to identity before handoff so the live window
+        // lands pixel-perfect full screen with zero shift or pop.
+        if (mOpening && def != null && mLastOpenFraction > 0.80f) {
+            float remain = Math.max(0f, (0.97f - mLastOpenFraction) / 0.17f);
+            def = AppWindowDeformation.lerpToIdentity(def, remain);
+        }
+
+        if (def != null && def != AppWindowDeformation.IDENTITY
+                && def.isVisible(rect.width(), rect.height())) {
             mHasProj = def.writeProjectiveMatrix(
                     mProjMatrix, rect.left, rect.top, rect.width(), rect.height(), mScratch16);
         } else {
@@ -313,8 +334,24 @@ public final class GenieWarpOverlayView extends View {
         if (mDetached || mSecure || mDrawAlpha <= 0.01f) return false;
         Bitmap bmp = mBitmap;
         if (bmp == null || bmp.isRecycled()) return false;
-        if (mOpening && mLastOpenFraction >= 0.96f) return false;
+        if (mOpening && mLastOpenFraction >= 0.985f) return false;
         return true;
+    }
+
+    private void computeSrcRect(Bitmap bmp, Rect out) {
+        int bw = bmp.getWidth();
+        int bh = bmp.getHeight();
+        if (mContentCrop.isEmpty() || mCaptureCrop.width() <= 0 || mCaptureCrop.height() <= 0) {
+            out.set(0, 0, bw, bh);
+            return;
+        }
+        float sx = bw / (float) mCaptureCrop.width();
+        float sy = bh / (float) mCaptureCrop.height();
+        int l = Math.max(0, Math.min(bw - 1, Math.round(mContentCrop.left * sx)));
+        int t = Math.max(0, Math.min(bh - 1, Math.round(mContentCrop.top * sy)));
+        int r = Math.max(l + 1, Math.min(bw, Math.round(mContentCrop.right * sx)));
+        int b = Math.max(t + 1, Math.min(bh, Math.round(mContentCrop.bottom * sy)));
+        out.set(l, t, r, b);
     }
 
     @Override
@@ -338,7 +375,7 @@ public final class GenieWarpOverlayView extends View {
             float t = (System.nanoTime() - fadeStart) / (float) CROSSFADE_NS;
             if (t < 1f) {
                 blend = Math.max(0f, Math.min(1f, t));
-                mSrcRect.set(0, 0, prev.getWidth(), prev.getHeight());
+                computeSrcRect(prev, mSrcRect);
                 mPaint.setAlpha(Math.round(mDrawAlpha * 255f));
                 canvas.drawBitmap(prev, mSrcRect, mDrawRect, mPaint);
             } else {
@@ -346,7 +383,7 @@ public final class GenieWarpOverlayView extends View {
             }
         }
 
-        mSrcRect.set(0, 0, bmp.getWidth(), bmp.getHeight());
+        computeSrcRect(bmp, mSrcRect);
         mPaint.setAlpha(Math.round(mDrawAlpha * blend * 255f));
         canvas.drawBitmap(bmp, mSrcRect, mDrawRect, mPaint);
         canvas.restore();

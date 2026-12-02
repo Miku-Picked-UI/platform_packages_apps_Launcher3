@@ -1201,9 +1201,10 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                                         percent, true)
                                 : mWindowRadius.value;
                         float targetAlpha = 1f - mIconAlpha.value;
+                        float openProgress = openInterp.getInterpolation(percent);
                         boolean warpActive = (genieOverlay != null) && genieOverlay.updateFrame(
-                                floatingIconBounds, percent, mWindowRadius.value * scale,
-                                targetAlpha);
+                                floatingIconBounds, crop, openProgress,
+                                mWindowRadius.value * scale, targetAlpha);
                         floatingView.update(mIconAlpha.value, floatingIconBounds, percent, 0f,
                                 effectiveRadius * scale, true /* isOpening */);
                         builder.setMatrix(matrix)
