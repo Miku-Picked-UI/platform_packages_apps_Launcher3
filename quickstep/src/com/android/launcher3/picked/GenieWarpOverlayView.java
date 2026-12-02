@@ -56,6 +56,7 @@ public final class GenieWarpOverlayView extends View {
     private final float mIconWidthFrac;
     private final float mIconRow;
     private final Rect mCaptureCrop;
+    private final Object mCaptureToken = new Object();
 
     private SurfaceControl mLeashCopy;
     private volatile Bitmap mBitmap;
@@ -98,7 +99,13 @@ public final class GenieWarpOverlayView extends View {
         mIconLeftFrac = Math.max(0f, Math.min(1f, iconBounds.centerX() / sw));
         mIconWidthFrac = Math.max(0.04f, Math.min(0.6f, iconBounds.width() / sw));
         mIconRow = Math.max(-1f, Math.min(1f, (iconBounds.centerY() / sh) * 2f - 1f));
-        mCaptureCrop = (captureCrop != null && !captureCrop.isEmpty()) ? new Rect(captureCrop) : null;
+        // Transition leashes are boundless container layers in SurfaceFlinger: a non-empty
+        // sourceCrop is mandatory or ScreenCaptureInternal.captureLayers fails with -22 (EINVAL).
+        if (captureCrop != null && captureCrop.width() > 0 && captureCrop.height() > 0) {
+            mCaptureCrop = new Rect(0, 0, captureCrop.width(), captureCrop.height());
+        } else {
+            mCaptureCrop = new Rect(0, 0, Math.max(1, screenWidth), Math.max(1, screenHeight));
+        }
 
         try {
             if (leash != null && leash.isValid()) {
@@ -173,11 +180,13 @@ public final class GenieWarpOverlayView extends View {
 
     private void triggerCaptures() {
         Handler h = getCaptureHandler();
-        h.post(this::captureOnce);
+        h.postAtTime(this::captureOnce, mCaptureToken, android.os.SystemClock.uptimeMillis());
         if (mOpening) {
-            // Re-capture once the app replaces its starting splash with live content.
-            h.postDelayed(this::captureOnce, 35L);
-            h.postDelayed(this::captureOnce, 85L);
+            // Re-capture once the app draws its first content frame / replaces splash screen.
+            long now = android.os.SystemClock.uptimeMillis();
+            h.postAtTime(this::captureOnce, mCaptureToken, now + 24L);
+            h.postAtTime(this::captureOnce, mCaptureToken, now + 60L);
+            h.postAtTime(this::captureOnce, mCaptureToken, now + 115L);
         }
     }
 
@@ -186,14 +195,13 @@ public final class GenieWarpOverlayView extends View {
         SurfaceControl sc = mLeashCopy;
         if (sc == null || !sc.isValid()) return;
         try {
-            ScreenCaptureInternal.LayerCaptureArgs.Builder builder =
+            ScreenCaptureInternal.LayerCaptureArgs args =
                     new ScreenCaptureInternal.LayerCaptureArgs.Builder(sc)
-                            .setFrameScale(CAPTURE_SCALE);
-            if (mCaptureCrop != null && !mCaptureCrop.isEmpty()) {
-                builder.setSourceCrop(mCaptureCrop);
-            }
+                            .setSourceCrop(mCaptureCrop)
+                            .setFrameScale(CAPTURE_SCALE)
+                            .build();
             ScreenCaptureInternal.ScreenshotHardwareBuffer buf =
-                    ScreenCaptureInternal.captureLayers(builder.build());
+                    ScreenCaptureInternal.captureLayers(args);
             if (buf == null) return;
             if (buf.containsSecureLayers()) {
                 mSecure = true;
@@ -206,18 +214,45 @@ public final class GenieWarpOverlayView extends View {
                 bmp.recycle();
                 return;
             }
-            Bitmap oldPrev = mPrevBitmap;
+            // Skip completely transparent frame-0 captures on app open so we never flash blank.
+            if (mOpening && mBitmap == null && !hasVisiblePixels(bmp)) {
+                bmp.recycle();
+                return;
+            }
             mPrevBitmap = mBitmap;
             mBitmap = bmp;
             if (mPrevBitmap != null) {
                 mCrossfadeStartNs = System.nanoTime();
             }
-            if (oldPrev != null && oldPrev != mPrevBitmap && !oldPrev.isRecycled()) {
-                // Let UI thread drop reference safely.
-            }
             postInvalidate();
         } catch (Throwable t) {
             Log.w(TAG, "captureLayers failed", t);
+        }
+    }
+
+    private static boolean hasVisiblePixels(Bitmap bmp) {
+        try {
+            // Hardware bitmaps cannot call getPixel directly; copy a tiny 4x4 sample if needed.
+            Bitmap sample = Bitmap.createScaledBitmap(bmp, 4, 4, false);
+            Bitmap sw = (sample.getConfig() == Bitmap.Config.HARDWARE)
+                    ? sample.copy(Bitmap.Config.ARGB_8888, false)
+                    : sample;
+            boolean visible = false;
+            if (sw != null) {
+                for (int y = 0; y < sw.getHeight() && !visible; y++) {
+                    for (int x = 0; x < sw.getWidth(); x++) {
+                        if ((sw.getPixel(x, y) >>> 24) > 16) {
+                            visible = true;
+                            break;
+                        }
+                    }
+                }
+                if (sw != sample) sw.recycle();
+            }
+            if (sample != bmp) sample.recycle();
+            return visible;
+        } catch (Throwable ignored) {
+            return true;
         }
     }
 
@@ -320,6 +355,7 @@ public final class GenieWarpOverlayView extends View {
     public void detach() {
         if (mDetached) return;
         mDetached = true;
+        getCaptureHandler().removeCallbacksAndMessages(mCaptureToken);
         ViewGroup parent = (ViewGroup) getParent();
         if (parent != null) {
             parent.removeView(this);

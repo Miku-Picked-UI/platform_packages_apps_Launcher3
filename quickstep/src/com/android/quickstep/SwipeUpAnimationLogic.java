@@ -474,10 +474,18 @@ public abstract class SwipeUpAnimationLogic implements
                 RemoteAnimationTarget closingTarget = null;
                 if (targetSet != null && targetSet.apps != null) {
                     for (RemoteAnimationTarget app : targetSet.apps) {
-                        if (app.mode == RemoteAnimationTarget.MODE_CLOSING
+                        if (app.mode == targetSet.targetMode
                                 && app.leash != null && app.leash.isValid()) {
                             closingTarget = app;
                             break;
+                        }
+                    }
+                    if (closingTarget == null) {
+                        for (RemoteAnimationTarget app : targetSet.apps) {
+                            if (app.leash != null && app.leash.isValid()) {
+                                closingTarget = app;
+                                break;
+                            }
                         }
                     }
                 }

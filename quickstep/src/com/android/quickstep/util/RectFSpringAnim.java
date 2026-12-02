@@ -530,7 +530,8 @@ public class RectFSpringAnim extends ReleaseCheck {
                 dampingY = d;
                 rectStiffness = k * 1.10f;
                 rectDamping = Math.min(0.96f, d * 1.02f);
-                cos = true;
+                // Keep cos=false so ColorOS's 55ms fast-fade does not hide the Genie warp window.
+                cos = false;
             } else if (QuickstepTransitionManager.cosExperience(context)) {
                 // [PenguinOS] ColorOS 17 flies a closing window home at about 18 rad/s for size
                 // and x, y a little softer, measured from its SurfaceFlinger layers. It lands on
@@ -609,7 +610,7 @@ public class RectFSpringAnim extends ReleaseCheck {
                 dampingY = d;
                 rectStiffness = k * 1.10f;
                 rectDamping = Math.min(0.96f, d * 1.02f);
-                cos = true;
+                cos = false;
             } else {
                 stiffnessX = rp.getFloat(R.dimen.taskbar_swipe_up_rect_x_stiffness);
                 stiffnessY = rp.getFloat(R.dimen.taskbar_swipe_up_rect_y_stiffness);

@@ -144,7 +144,8 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
 
         // We want the window alpha to be 0 once this threshold is met, so that the
         // FloatingIconView can be seen morphing into the icon shape.
-        float windowAlphaThreshold = 1f - SHAPE_PROGRESS_DURATION;
+        final float windowAlphaThreshold = 1f - SHAPE_PROGRESS_DURATION;
+        final boolean iosMotion = com.android.launcher3.picked.IosAppMotion.isEnabled(mContext);
 
         return new FloatingViewHomeAnimationFactory(floatingIconView) {
             @Nullable
@@ -190,17 +191,23 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                 // We want the icon alpha to be 1 once this threshold is met, so that it can be
                 // seen morphing into the icon shape. But before the threshold, we want to limit
                 // the alpha to reduce the blur effect behind the window.
-                float iconAlpha = mSiblingAnimation != null && mSiblingAnimation.isCos()
-                        // [PenguinOS] ColorOS motion: the window hands over to its icon on a
-                        // fixed, quick curve shortly after the finger lifts.
-                        ? mSiblingAnimation.getCosFadeProgress()
-                        : Interpolators.clampToProgress(progress, 0f, windowAlphaThreshold);
+                float iconAlpha = iosMotion
+                        // Keep the 3D Genie app window fully visible until the final icon landing.
+                        ? Interpolators.clampToProgress(progress, 0.58f, 0.86f)
+                        : (mSiblingAnimation != null && mSiblingAnimation.isCos()
+                                // [PenguinOS] ColorOS motion: the window hands over to its icon on a
+                                // fixed, quick curve shortly after the finger lifts.
+                                ? mSiblingAnimation.getCosFadeProgress()
+                                : Interpolators.clampToProgress(progress, 0f, windowAlphaThreshold));
                 floatingIconView.update(iconAlpha, currentRect, progress, windowAlphaThreshold,
                         radius, false, overlayAlpha);
             }
 
             @Override
             protected float getWindowAlpha(float progress) {
+                if (iosMotion) {
+                    return 1f - Interpolators.clampToProgress(progress, 0.62f, 0.88f);
+                }
                 if (mSiblingAnimation != null && mSiblingAnimation.isCos()) {
                     return 1 - mSiblingAnimation.getCosFadeProgress();
                 }

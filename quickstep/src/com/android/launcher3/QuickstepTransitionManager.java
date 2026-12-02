@@ -1021,14 +1021,16 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 }
             }
             if (openingTarget != null) {
+                int sw = mDeviceProfile.getDeviceProperties().getWidthPx();
+                int sh = mDeviceProfile.getDeviceProperties().getHeightPx();
                 genieOverlayInit = com.android.launcher3.picked.GenieWarpOverlayView.attach(
                         mDragLayer,
                         floatingView,
                         openingTarget.leash,
-                        null,
+                        new Rect(0, 0, sw, sh),
                         launcherIconBounds,
-                        mDeviceProfile.getDeviceProperties().getWidthPx(),
-                        mDeviceProfile.getDeviceProperties().getHeightPx(),
+                        sw,
+                        sh,
                         true /* opening */);
             }
         }
@@ -1787,6 +1789,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             // FloatingIconView can be seen morphing into the icon shape.
             final float windowAlphaThreshold = 1f - SHAPE_PROGRESS_DURATION;
 
+            final boolean iosClose = com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher);
             SpringAnimRunner runner = new SpringAnimRunner(targets, targetRect,
                     closingWindowStartRect, closingWindowOriginalRect, startWindowCornerRadius) {
                 @Override
@@ -1794,12 +1797,21 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     // We want the icon alpha to be 1 once this threshold is met, so that it can be
                     // seen morphing into the icon shape. But before the threshold, we want to limit
                     // the alpha to reduce the blur effect behind the window.
-                    float iconAlpha =
-                            Interpolators.clampToProgress(progress, 0f, windowAlphaThreshold);
+                    float iconAlpha = iosClose
+                            ? Interpolators.clampToProgress(progress, 0.58f, 0.86f)
+                            : Interpolators.clampToProgress(progress, 0f, windowAlphaThreshold);
                     finalFloatingIconView.update(iconAlpha, currentRectF, progress,
                             windowAlphaThreshold, getCornerRadius(progress), false);
 
                     super.onUpdate(currentRectF, progress);
+                }
+
+                @Override
+                protected float getWindowAlpha(float progress) {
+                    if (iosClose) {
+                        return 1f - Interpolators.clampToProgress(progress, 0.62f, 0.88f);
+                    }
+                    return super.getWindowAlpha(progress);
                 }
             };
             anim.addOnUpdateListener(runner);
