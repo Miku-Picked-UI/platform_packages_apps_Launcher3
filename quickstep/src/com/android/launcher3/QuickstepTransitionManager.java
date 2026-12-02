@@ -1010,6 +1010,43 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
         appAnimator.setDuration(openDuration);
 
+        com.android.launcher3.picked.GenieWarpOverlayView genieOverlayInit = null;
+        if (iosMotion && rotationChange == 0) {
+            RemoteAnimationTarget openingTarget = null;
+            for (int i = appTargets.length - 1; i >= 0; i--) {
+                if (appTargets[i].mode == MODE_OPENING && appTargets[i].leash != null
+                        && appTargets[i].leash.isValid()) {
+                    openingTarget = appTargets[i];
+                    break;
+                }
+            }
+            if (openingTarget != null) {
+                genieOverlayInit = com.android.launcher3.picked.GenieWarpOverlayView.attach(
+                        mDragLayer,
+                        floatingView,
+                        openingTarget.leash,
+                        null,
+                        launcherIconBounds,
+                        mDeviceProfile.getDeviceProperties().getWidthPx(),
+                        mDeviceProfile.getDeviceProperties().getHeightPx(),
+                        true /* opening */);
+            }
+        }
+        final com.android.launcher3.picked.GenieWarpOverlayView genieOverlay = genieOverlayInit;
+        if (genieOverlay != null) {
+            appAnimator.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    genieOverlay.detach();
+                }
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    genieOverlay.detach();
+                }
+            });
+        }
+
         MultiValueUpdateListener listener = new MultiValueUpdateListener() {
             FloatProp mDx = new FloatProp(0, prop.dX, openXInterp);
             FloatProp mDy = new FloatProp(0, prop.dY, openYInterp);
@@ -1161,11 +1198,15 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                                         Math.min(windowCropWidth, windowCropHeight) * 0.5f,
                                         percent, true)
                                 : mWindowRadius.value;
+                        float targetAlpha = 1f - mIconAlpha.value;
+                        boolean warpActive = (genieOverlay != null) && genieOverlay.updateFrame(
+                                floatingIconBounds, percent, mWindowRadius.value * scale,
+                                targetAlpha);
                         floatingView.update(mIconAlpha.value, floatingIconBounds, percent, 0f,
                                 effectiveRadius * scale, true /* isOpening */);
                         builder.setMatrix(matrix)
                                 .setWindowCrop(crop)
-                                .setAlpha(1f - mIconAlpha.value)
+                                .setAlpha(warpActive ? 0f : targetAlpha)
                                 .setCornerRadius(effectiveRadius)
                                 .setShadowRadius(mShadowRadius.value);
                     } else if (target.mode == MODE_CLOSING) {
@@ -1746,7 +1787,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             // FloatingIconView can be seen morphing into the icon shape.
             final float windowAlphaThreshold = 1f - SHAPE_PROGRESS_DURATION;
 
-            RectFSpringAnim.OnUpdateListener runner = new SpringAnimRunner(targets, targetRect,
+            SpringAnimRunner runner = new SpringAnimRunner(targets, targetRect,
                     closingWindowStartRect, closingWindowOriginalRect, startWindowCornerRadius) {
                 @Override
                 public void onUpdate(RectF currentRectF, float progress) {
@@ -1762,6 +1803,17 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 }
             };
             anim.addOnUpdateListener(runner);
+            anim.addAnimatorListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    runner.detachOverlay();
+                }
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    runner.detachOverlay();
+                }
+            });
         } else if (floatingWidget != null) {
             anim.addAnimatorListener(floatingWidget);
             floatingWidget.setOnTargetChangeListener(anim::onTargetPositionChanged);
@@ -1769,7 +1821,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
             final float floatingWidgetAlpha = isTransluscent ? 0 : 1;
             FloatingWidgetView finalFloatingWidget = floatingWidget;
-            RectFSpringAnim.OnUpdateListener runner = new SpringAnimRunner(targets, targetRect,
+            SpringAnimRunner runner = new SpringAnimRunner(targets, targetRect,
                     closingWindowStartRect, closingWindowOriginalRect, startWindowCornerRadius) {
                 @Override
                 public void onUpdate(RectF currentRectF, float progress) {
@@ -1784,12 +1836,35 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 }
             };
             anim.addOnUpdateListener(runner);
+            anim.addAnimatorListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    runner.detachOverlay();
+                }
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    runner.detachOverlay();
+                }
+            });
         } else {
             // If no floating icon or widget is present, animate the to the default window
             // target rect.
-            anim.addOnUpdateListener(new SpringAnimRunner(
+            SpringAnimRunner runner = new SpringAnimRunner(
                     targets, targetRect, closingWindowStartRect, closingWindowOriginalRect,
-                    startWindowCornerRadius));
+                    startWindowCornerRadius);
+            anim.addOnUpdateListener(runner);
+            anim.addAnimatorListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    runner.detachOverlay();
+                }
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    runner.detachOverlay();
+                }
+            });
         }
 
         // Use a fixed velocity to start the animation.
@@ -2493,6 +2568,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         private final Rect mWindowOriginalBounds = new Rect();
 
         private final Rect mTmpRect = new Rect();
+        private final com.android.launcher3.picked.GenieWarpOverlayView mGenieOverlay;
 
         /**
          * Constructor for SpringAnimRunner
@@ -2517,9 +2593,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             mWindowOriginalBounds.set(closingWindowOriginalRect);
 
             // transfer the coordinate based on animation target.
+            RemoteAnimationTarget closingTarget = null;
             if (mAppTargets != null) {
                 for (RemoteAnimationTarget t : mAppTargets) {
                     if (t.mode == MODE_CLOSING) {
+                        closingTarget = t;
                         final RectF transferRect = new RectF(mWindowStartBounds);
                         final RectF result = new RectF();
                         transferRectToTargetCoordinate(t, transferRect, false, result);
@@ -2531,6 +2609,27 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                         break;
                     }
                 }
+            }
+            if (com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher)
+                    && closingTarget != null && closingTarget.leash != null
+                    && closingTarget.leash.isValid()) {
+                mGenieOverlay = com.android.launcher3.picked.GenieWarpOverlayView.attach(
+                        mDragLayer,
+                        null,
+                        closingTarget.leash,
+                        mWindowOriginalBounds,
+                        targetRect,
+                        mDeviceProfile.getDeviceProperties().getWidthPx(),
+                        mDeviceProfile.getDeviceProperties().getHeightPx(),
+                        false /* opening */);
+            } else {
+                mGenieOverlay = null;
+            }
+        }
+
+        void detachOverlay() {
+            if (mGenieOverlay != null) {
+                mGenieOverlay.detach();
             }
         }
 
@@ -2579,9 +2678,13 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     mMatrix.setScale(scale, scale);
                     mMatrix.postTranslate(mCurrentRectF.left, mCurrentRectF.top);
 
+                    float windowAlpha = getWindowAlpha(progress);
+                    boolean warpActive = (mGenieOverlay != null) && mGenieOverlay.updateFrame(
+                            currentRectF, 1f - progress, getCornerRadius(progress), windowAlpha);
+
                     builder.setMatrix(mMatrix)
                             .setWindowCrop(mTmpRect)
-                            .setAlpha(getWindowAlpha(progress))
+                            .setAlpha(warpActive ? 0f : windowAlpha)
                             .setCornerRadius(getCornerRadius(progress) / scale);
                 } else if (target.mode == MODE_OPENING) {
                     mMatrix.setTranslate(mTmpPos.x, mTmpPos.y);

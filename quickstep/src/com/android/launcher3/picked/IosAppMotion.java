@@ -80,9 +80,17 @@ public final class IosAppMotion {
         return pct / 100.0;
     }
 
+    public static double openResponseSec(Context context) {
+        return OPEN_RESPONSE_BASE / speedScale(context, SETTING_OPEN_SPEED);
+    }
+
+    public static double closeResponseSec(Context context) {
+        return CLOSE_RESPONSE_BASE / speedScale(context, SETTING_CLOSE_SPEED);
+    }
+
     /** Analytical spring interpolator for app open (iOneUi CpiSpringInterpolator). */
     public static SpringCurve openSpring(Context context) {
-        double response = OPEN_RESPONSE_BASE / speedScale(context, SETTING_OPEN_SPEED);
+        double response = openResponseSec(context);
         if (mode(context) == MODE_CPI_GENIE) {
             return SpringCurve.forCpiGenie(response);
         }

@@ -383,7 +383,8 @@ public abstract class SwipeUpAnimationLogic implements
                 homeToWindowPositionMap,
                 transformParams,
                 taskViewSimulator,
-                invariantStartRect);
+                invariantStartRect,
+                targetRect);
         anim.addAnimatorListener(runner);
         anim.addOnUpdateListener(runner);
         return anim;
@@ -409,6 +410,8 @@ public abstract class SwipeUpAnimationLogic implements
         final float mEndRadius;
         final boolean mIosMotion;
         final boolean mIosDroplet;
+        @Nullable
+        final com.android.launcher3.picked.GenieWarpOverlayView mGenieOverlay;
 
         final RectF mRunningTaskViewStartRectF;
         @Nullable
@@ -433,7 +436,8 @@ public abstract class SwipeUpAnimationLogic implements
                 Matrix homeToWindowPositionMap,
                 TransformParams transformParams,
                 TaskViewSimulator taskViewSimulator,
-                RectF invariantStartRect) {
+                RectF invariantStartRect,
+                RectF targetRect) {
             mAnimationFactory = factory;
             mHomeAnim = factory.createActivityAnimationToHome();
             mCropRectF = cropRectF;
@@ -455,6 +459,41 @@ public abstract class SwipeUpAnimationLogic implements
             mTaskViewWidth = mTargetTaskView == null ? 0 : mTargetTaskView.getWidth();
             mTaskViewHeight = mTargetTaskView == null ? 0 : mTargetTaskView.getHeight();
             mIsPortrait = factory.isPortrait();
+
+            com.android.launcher3.picked.GenieWarpOverlayView genieOverlay = null;
+            if (mIosMotion && mTargetTaskView == null && mIsPortrait) {
+                BaseContainerInterface<?, ?> containerInterface =
+                        mGestureState.getContainerInterface();
+                com.android.quickstep.views.RecentsViewContainer container =
+                        (containerInterface != null)
+                                ? containerInterface.getCreatedContainer()
+                                : null;
+                android.view.ViewGroup dragLayer =
+                        (container != null) ? container.getDragLayer() : null;
+                RemoteAnimationTargets targetSet = transformParams.getTargetSet();
+                RemoteAnimationTarget closingTarget = null;
+                if (targetSet != null && targetSet.apps != null) {
+                    for (RemoteAnimationTarget app : targetSet.apps) {
+                        if (app.mode == RemoteAnimationTarget.MODE_CLOSING
+                                && app.leash != null && app.leash.isValid()) {
+                            closingTarget = app;
+                            break;
+                        }
+                    }
+                }
+                if (dragLayer != null && closingTarget != null) {
+                    genieOverlay = com.android.launcher3.picked.GenieWarpOverlayView.attach(
+                            dragLayer,
+                            null,
+                            closingTarget.leash,
+                            mCropRect,
+                            targetRect,
+                            mDp.getDeviceProperties().getWidthPx(),
+                            mDp.getDeviceProperties().getHeightPx(),
+                            false /* opening */);
+                }
+            }
+            mGenieOverlay = genieOverlay;
             // Use the running task's start position to determine how much it needs to be offset
             // to end up offscreen.
             mRunningTaskViewScrollOffset = factory.isRtl()
@@ -474,8 +513,10 @@ public abstract class SwipeUpAnimationLogic implements
             if (mTargetTaskView == null) {
                 mHomeToWindowPositionMap.mapRect(mWindowCurrentRect, currentRect);
                 mMatrix.setRectToRect(mCropRectF, mWindowCurrentRect, ScaleToFit.FILL);
+                boolean warpActive = (mGenieOverlay != null) && mGenieOverlay.updateFrame(
+                        currentRect, 1f - progress, mMatrix.mapRadius(cornerRadius), alpha);
                 mLocalTransformParams
-                        .setTargetAlpha(alpha)
+                        .setTargetAlpha(warpActive ? 0f : alpha)
                         .setCornerRadius(cornerRadius);
             } else {
                 mHomeToWindowPositionMap.mapRect(mWindowCurrentRect, mRunningTaskViewStartRectF);
@@ -590,6 +631,9 @@ public abstract class SwipeUpAnimationLogic implements
         }
 
         private void cleanUp() {
+            if (mGenieOverlay != null) {
+                mGenieOverlay.detach();
+            }
             if (mTargetTaskView == null) {
                 return;
             }
