@@ -1810,7 +1810,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     // seen morphing into the icon shape. But before the threshold, we want to limit
                     // the alpha to reduce the blur effect behind the window.
                     float iconAlpha = iosClose
-                            ? Interpolators.clampToProgress(progress, 0.58f, 0.86f)
+                            ? Interpolators.clampToProgress(progress, 0.65f, 0.90f)
                             : Interpolators.clampToProgress(progress, 0f, windowAlphaThreshold);
                     finalFloatingIconView.update(iconAlpha, currentRectF, progress,
                             windowAlphaThreshold, getCornerRadius(progress), false);
@@ -1821,7 +1821,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 @Override
                 protected float getWindowAlpha(float progress) {
                     if (iosClose) {
-                        return 1f - Interpolators.clampToProgress(progress, 0.62f, 0.88f);
+                        return 1f - Interpolators.clampToProgress(progress, 0.68f, 0.93f);
                     }
                     return super.getWindowAlpha(progress);
                 }

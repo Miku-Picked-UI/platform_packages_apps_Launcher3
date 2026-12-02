@@ -136,6 +136,7 @@ public class RectFSpringAnim extends ReleaseCheck {
     // on a fixed curve (getCosFadeProgress).
     protected final float mRectDamping;
     private final boolean mCos;
+    private final boolean mIos;
     private long mCosStartTime;
 
     public RectFSpringAnim(SpringConfig config) {
@@ -153,6 +154,7 @@ public class RectFSpringAnim extends ReleaseCheck {
         mRectStiffness = config.rectStiffness;
         mRectDamping = config.rectDamping;
         mCos = config.cos;
+        mIos = config.ios;
 
         mCurrentY = getTrackedYFromRect(mStartRect);
     }
@@ -268,10 +270,17 @@ public class RectFSpringAnim extends ReleaseCheck {
             // OxygenOS turns the window home at once: no drift on along the swipe.
             if ((endX - startX) * xVelocityPxPerS < 0) xVelocityPxPerS *= 0.25f;
             if ((endY - startY) * yVelocityPxPerS < 0) yVelocityPxPerS = 0f;
+        } else if (mIos) {
+            // Keep iOS/Genie close arcing smoothly toward the icon without rocketing off-screen.
+            if ((endX - startX) * xVelocityPxPerS < 0) xVelocityPxPerS *= 0.25f;
+            if ((endY - startY) * yVelocityPxPerS < 0) yVelocityPxPerS *= 0.35f;
         }
 
-        float stiffnessX = mCos ? mStiffnessX : rp.getFloat(R.dimen.swipe_up_rect_x_stiffness);
-        float dampingX = mCos ? mDampingX : rp.getFloat(R.dimen.swipe_up_rect_x_damping_ratio);
+        final boolean useConfigSprings = mCos || mIos;
+        float stiffnessX = useConfigSprings ? mStiffnessX
+                : rp.getFloat(R.dimen.swipe_up_rect_x_stiffness);
+        float dampingX = useConfigSprings ? mDampingX
+                : rp.getFloat(R.dimen.swipe_up_rect_x_damping_ratio);
         mRectXSpring =
                 new SpringAnimation(this, RECT_CENTER_X)
                         .setSpring(
@@ -282,8 +291,10 @@ public class RectFSpringAnim extends ReleaseCheck {
                         .setStartVelocity(xVelocityPxPerS)
                         .addEndListener(onXEndListener);
 
-        float stiffnessY = mCos ? mStiffnessY : rp.getFloat(R.dimen.swipe_up_rect_y_stiffness);
-        float dampingY = mCos ? mDampingY : rp.getFloat(R.dimen.swipe_up_rect_y_damping_ratio);
+        float stiffnessY = useConfigSprings ? mStiffnessY
+                : rp.getFloat(R.dimen.swipe_up_rect_y_stiffness);
+        float dampingY = useConfigSprings ? mDampingY
+                : rp.getFloat(R.dimen.swipe_up_rect_y_damping_ratio);
         mRectYSpring =
                 new SpringAnimation(this, RECT_Y)
                         .setSpring(
@@ -295,9 +306,9 @@ public class RectFSpringAnim extends ReleaseCheck {
                         .setStartVelocity(yVelocityPxPerS)
                         .addEndListener(onYEndListener);
 
-        float stiffnessZ = mCos ? mRectStiffness
+        float stiffnessZ = useConfigSprings ? mRectStiffness
                 : rp.getFloat(R.dimen.swipe_up_rect_scale_stiffness_v2);
-        float dampingZ = mCos && mRectDamping >= 0 ? mRectDamping
+        float dampingZ = useConfigSprings && mRectDamping >= 0 ? mRectDamping
                 : rp.getFloat(R.dimen.swipe_up_rect_scale_damping_ratio_v2);
         float scaleVelocity = velocityPxPerMs.y * minVisibleChange;
         if (mCos) {
@@ -308,6 +319,10 @@ public class RectFSpringAnim extends ReleaseCheck {
             scaleVelocity = Utilities.boundToRange(Math.max(flight,
                     -velocityPxPerMs.y * 1000 / mStartRect.height()), 0f, 12f);
             mCosStartTime = SystemClock.uptimeMillis();
+        } else if (mIos) {
+            // Preserve gentle forward momentum into the icon without snapping the scale spring.
+            scaleVelocity = Utilities.boundToRange(
+                    -velocityPxPerMs.y * 450f / Math.max(1f, mStartRect.height()), 0f, 3.2f);
         }
         mRectScaleAnim =
                 new SpringAnimation(this, RECT_SCALE_PROGRESS)
@@ -316,8 +331,8 @@ public class RectFSpringAnim extends ReleaseCheck {
                                         .setStiffness(stiffnessZ)
                                         .setDampingRatio(dampingZ))
                         .setStartVelocity(scaleVelocity)
-                        // ColorOS lets the size spring pass its target for the landing bounce.
-                        .setMaxValue(mCos ? 1.25f : 1f)
+                        // ColorOS / iOS lets the size spring pass its target for the landing bounce.
+                        .setMaxValue(mCos ? 1.25f : (mIos ? 1.12f : 1f))
                         .setMinimumVisibleChange(minVisibleChange)
                         .addEndListener((animation, canceled, value, velocity) -> {
                             mRectScaleAnimEnded = true;
@@ -479,6 +494,7 @@ public class RectFSpringAnim extends ReleaseCheck {
         protected float rectStiffness;
         protected float rectDamping = -1f;
         protected boolean cos;
+        protected boolean ios;
         protected float minVisChange;
         protected int maxVelocityPxPerS;
 
@@ -530,7 +546,9 @@ public class RectFSpringAnim extends ReleaseCheck {
                 dampingY = d;
                 rectStiffness = k * 1.10f;
                 rectDamping = Math.min(0.96f, d * 1.02f);
-                // Keep cos=false so ColorOS's 55ms fast-fade does not hide the Genie warp window.
+                // Apply our iOS/Genie springs while keeping cos=false so ColorOS's 55ms fade
+                // does not hide the Genie warp window.
+                ios = true;
                 cos = false;
             } else if (QuickstepTransitionManager.cosExperience(context)) {
                 // [PenguinOS] ColorOS 17 flies a closing window home at about 18 rad/s for size
@@ -610,6 +628,7 @@ public class RectFSpringAnim extends ReleaseCheck {
                 dampingY = d;
                 rectStiffness = k * 1.10f;
                 rectDamping = Math.min(0.96f, d * 1.02f);
+                ios = true;
                 cos = false;
             } else {
                 stiffnessX = rp.getFloat(R.dimen.taskbar_swipe_up_rect_x_stiffness);

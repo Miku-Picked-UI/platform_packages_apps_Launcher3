@@ -99,7 +99,11 @@ public final class Ba31kGenieMotion {
             mBounds.position = minimized;
         }
         double y = clamp(iconRow, -1.0, 1.0);
-        double bias = (y < 0.0) ? (0.75 * y) : y;
+        // Guarantee a crisp, unmistakable Genie trapezoid funnel for every icon row (including
+        // middle-row icons) while preserving the icon's vertical direction.
+        double sign = (y < 0.0) ? -1.0 : 1.0;
+        double mag = Math.max(0.58, Math.abs(y));
+        double bias = (sign < 0.0) ? (-0.82 * mag) : mag;
         for (int index = 0; index < mRows.length; index++) {
             Spring spring = mRows[index];
             double row = index * 0.5;
@@ -125,13 +129,13 @@ public final class Ba31kGenieMotion {
         double center = mRows[1].position;
         double top = mRows[0].position;
         double bottom = mRows[2].position;
-        double topInset = clamp(gain * 0.3 * counterScale * (top - b), -0.18, 0.18);
-        double bottomInset = clamp(gain * 0.3 * counterScale * (bottom - b), -0.18, 0.18);
+        double topInset = clamp(gain * 0.3 * counterScale * (top - b), -0.22, 0.22);
+        double bottomInset = clamp(gain * 0.3 * counterScale * (bottom - b), -0.22, 0.22);
         double centerShift = (center - b) * anchor;
         double topShift = clamp(
-                gain * (centerShift + counterScale * (top - center) * anchor), -0.24, 0.24);
+                gain * (centerShift + counterScale * (top - center) * anchor), -0.26, 0.26);
         double bottomShift = clamp(
-                gain * (centerShift + counterScale * (bottom - center) * anchor), -0.24, 0.24);
+                gain * (centerShift + counterScale * (bottom - center) * anchor), -0.26, 0.26);
         double maxAbs = Math.max(
                 Math.max(Math.abs(topInset), Math.abs(bottomInset)),
                 Math.max(Math.abs(topShift), Math.abs(bottomShift)));
@@ -141,8 +145,8 @@ public final class Ba31kGenieMotion {
         return new AppWindowDeformation(
                 (float) topInset,
                 (float) -bottomInset,
-                (float) (1.0 - 2.0 * topInset),
-                (float) (1.0 - 2.0 * bottomInset),
+                (float) Math.max(0.52, 1.0 - 2.0 * topInset),
+                (float) Math.max(0.52, 1.0 - 2.0 * bottomInset),
                 (float) (0.5 + topShift),
                 (float) (0.5 + bottomShift));
     }
@@ -162,7 +166,7 @@ public final class Ba31kGenieMotion {
             return (distance > -0.018) ? 0.0 : dt;
         }
         double low = 0.0;
-        double high = fresh ? (3.0 * response) : Math.max(0.10, 4.0 * dt);
+        double high = fresh ? (3.0 * response) : Math.max(2.0 * response, 4.0 * dt);
         if ((mBounds.evaluate(mDestination, response, damping, high) - measured) * direction < 0.0) {
             return dt;
         }

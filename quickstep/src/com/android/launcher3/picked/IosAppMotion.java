@@ -107,11 +107,11 @@ public final class IosAppMotion {
         return input -> curve(spring.getInterpolation(input), 0.82f);
     }
 
-    /** Closing spring stiffness derived from iOneUi's close response (0.310 s / speed). */
+    /** Closing spring stiffness derived from iOneUi's close response (0.320 s / speed). */
     public static float closeStiffness(Context context) {
         double response = CLOSE_RESPONSE_BASE / speedScale(context, SETTING_CLOSE_SPEED);
         double omega = (2.0 * Math.PI) / Math.max(0.08, response);
-        return (float) Math.max(160.0, Math.min(1200.0, omega * omega));
+        return (float) Math.max(60.0, Math.min(1200.0, omega * omega));
     }
 
     /** Closing spring damping ratio (elastic landing bounce for iOS 27, smooth glide for CPI). */

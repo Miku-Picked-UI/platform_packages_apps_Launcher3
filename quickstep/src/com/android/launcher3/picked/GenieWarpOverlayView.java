@@ -104,8 +104,8 @@ public final class GenieWarpOverlayView extends View {
         mOpening = opening;
         mDroplet = IosAppMotion.isDropletEnabled(context);
         int mode = IosAppMotion.mode(context);
-        // Strong visible Genie trapezoid funnel matching demo.mp4 (ba31k = 1.25, CPI = 0.95).
-        mStrength = (mode == IosAppMotion.MODE_CPI_GENIE) ? 0.95 : 1.25;
+        // Strong visible Genie trapezoid funnel matching demo.mp4 (iOS 27 = 1.45, CPI = 1.25).
+        mStrength = (mode == IosAppMotion.MODE_CPI_GENIE) ? 1.25 : 1.45;
         mResponse = opening
                 ? IosAppMotion.openResponseSec(context)
                 : IosAppMotion.closeResponseSec(context);
@@ -200,13 +200,17 @@ public final class GenieWarpOverlayView extends View {
 
     private void triggerCaptures() {
         Handler h = getCaptureHandler();
-        h.postAtTime(this::captureOnce, mCaptureToken, android.os.SystemClock.uptimeMillis());
         if (mOpening) {
-            // Re-capture once the app draws its first content frame / replaces splash screen.
+            // Async capture + retries once the app draws its first content frame / replaces splash.
             long now = android.os.SystemClock.uptimeMillis();
+            h.postAtTime(this::captureOnce, mCaptureToken, now);
             h.postAtTime(this::captureOnce, mCaptureToken, now + 24L);
             h.postAtTime(this::captureOnce, mCaptureToken, now + 60L);
             h.postAtTime(this::captureOnce, mCaptureToken, now + 115L);
+        } else {
+            // Closing app is already rendered on screen: capture immediately so frame 0 after
+            // finger lift is warped in 3D Genie + droplet with zero stock rectangle flash.
+            captureOnce();
         }
     }
 
@@ -507,7 +511,7 @@ public final class GenieWarpOverlayView extends View {
         mLastOpenFraction = mParallelStartOpenFrac * fracLeft;
         float progress = 1f - mLastOpenFraction;
         mDrawAlpha = Math.min(mParallelStartAlpha,
-                1f - Math.max(0f, Math.min(1f, (progress - 0.62f) / 0.26f)));
+                1f - Math.max(0f, Math.min(1f, (progress - 0.68f) / 0.25f)));
 
         AppWindowDeformation def = mGenie.sample(
                 mLastOpenFraction,
