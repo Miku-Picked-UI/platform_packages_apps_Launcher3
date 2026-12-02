@@ -407,6 +407,8 @@ public abstract class SwipeUpAnimationLogic implements
 
         final float mStartRadius;
         final float mEndRadius;
+        final boolean mIosMotion;
+        final boolean mIosDroplet;
 
         final RectF mRunningTaskViewStartRectF;
         @Nullable
@@ -444,6 +446,9 @@ public abstract class SwipeUpAnimationLogic implements
             // rounding at the end of the animation.
             mStartRadius = taskViewSimulator.getCurrentCornerRadius();
             mEndRadius = factory.getEndRadius(cropRectF);
+            mIosMotion = com.android.launcher3.picked.IosAppMotion.isEnabled(mContext);
+            mIosDroplet = mIosMotion
+                    && com.android.launcher3.picked.IosAppMotion.isDropletEnabled(mContext);
 
             mRunningTaskViewStartRectF = invariantStartRect;
             mTargetTaskView = factory.getTargetTaskView();
@@ -459,7 +464,10 @@ public abstract class SwipeUpAnimationLogic implements
 
         @Override
         public void onUpdate(RectF currentRect, float progress) {
-            float cornerRadius = Utilities.mapRange(progress, mStartRadius, mEndRadius);
+            float cornerRadius = mIosMotion
+                    ? com.android.launcher3.picked.IosAppMotion.closeCornerRadius(
+                            mStartRadius, mEndRadius, progress, mIosDroplet)
+                    : Utilities.mapRange(progress, mStartRadius, mEndRadius);
             float alpha = mAnimationFactory.getWindowAlpha(progress);
 
             mHomeAnim.setPlayFraction(progress);

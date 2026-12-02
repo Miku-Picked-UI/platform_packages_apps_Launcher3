@@ -520,15 +520,16 @@ public class RectFSpringAnim extends ReleaseCheck {
                     : rp.getFloat(R.dimen.swipe_up_rect_scale_stiffness);
 
             if (com.android.launcher3.picked.IosAppMotion.isEnabled(context)) {
-                // [Miku-Picked UI / iOneUi] ba31k iOS 27 / CPI Genie closing springs.
+                // [Miku-Picked UI / iOneUi] iOS 27 / CPI Genie closing springs with crisp
+                // horizontal lock, gentle curved vertical arc, and elastic landing bounce.
                 float k = com.android.launcher3.picked.IosAppMotion.closeStiffness(context);
                 float d = com.android.launcher3.picked.IosAppMotion.closeDamping(context);
-                stiffnessX = k;
-                dampingX = d;
-                stiffnessY = k * 0.85f;
+                stiffnessX = k * 1.15f;
+                dampingX = Math.min(0.96f, d * 1.06f);
+                stiffnessY = k * 0.88f;
                 dampingY = d;
-                rectStiffness = k;
-                rectDamping = d;
+                rectStiffness = k * 1.10f;
+                rectDamping = Math.min(0.96f, d * 1.02f);
                 cos = true;
             } else if (QuickstepTransitionManager.cosExperience(context)) {
                 // [PenguinOS] ColorOS 17 flies a closing window home at about 18 rad/s for size
@@ -599,11 +600,23 @@ public class RectFSpringAnim extends ReleaseCheck {
 
             ResourceProvider rp = DynamicResource.provider(context);
             tracking = TRACKING_CENTER;
-            stiffnessX = rp.getFloat(R.dimen.taskbar_swipe_up_rect_x_stiffness);
-            stiffnessY = rp.getFloat(R.dimen.taskbar_swipe_up_rect_y_stiffness);
-            dampingX = rp.getFloat(R.dimen.taskbar_swipe_up_rect_x_damping);
-            dampingY = rp.getFloat(R.dimen.taskbar_swipe_up_rect_y_damping);
-            rectStiffness = rp.getFloat(R.dimen.taskbar_swipe_up_rect_scale_stiffness);
+            if (com.android.launcher3.picked.IosAppMotion.isEnabled(context)) {
+                float k = com.android.launcher3.picked.IosAppMotion.closeStiffness(context);
+                float d = com.android.launcher3.picked.IosAppMotion.closeDamping(context);
+                stiffnessX = k * 1.15f;
+                dampingX = Math.min(0.96f, d * 1.06f);
+                stiffnessY = k * 0.88f;
+                dampingY = d;
+                rectStiffness = k * 1.10f;
+                rectDamping = Math.min(0.96f, d * 1.02f);
+                cos = true;
+            } else {
+                stiffnessX = rp.getFloat(R.dimen.taskbar_swipe_up_rect_x_stiffness);
+                stiffnessY = rp.getFloat(R.dimen.taskbar_swipe_up_rect_y_stiffness);
+                dampingX = rp.getFloat(R.dimen.taskbar_swipe_up_rect_x_damping);
+                dampingY = rp.getFloat(R.dimen.taskbar_swipe_up_rect_y_damping);
+                rectStiffness = rp.getFloat(R.dimen.taskbar_swipe_up_rect_scale_stiffness);
+            }
         }
     }
 

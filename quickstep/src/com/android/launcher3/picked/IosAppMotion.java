@@ -38,9 +38,9 @@ public final class IosAppMotion {
     public static final String SETTING_DROPLET = "picked_ios_app_droplet";
     public static final String SETTING_ARC = "picked_ios_app_arc";
 
-    private static final double OPEN_RESPONSE_BASE = 0.240;
-    private static final double CLOSE_RESPONSE_BASE = 0.336;
-    private static final double SETTLE_OMEGA_T = 9.23;
+    private static final double OPEN_RESPONSE_BASE = 0.255;
+    private static final double CLOSE_RESPONSE_BASE = 0.310;
+    private static final double SETTLE_OMEGA_T = 8.60;
 
     private IosAppMotion() {}
 
@@ -86,50 +86,51 @@ public final class IosAppMotion {
         return SpringCurve.forBa31k(response, damping(context), 1.0);
     }
 
-    /** Optional curved arc X interpolator (AppGenieTrajectory p^0.68). */
+    /** Subtle curved arc X interpolator for iOS app open. */
     public static Interpolator arcX(Interpolator spring) {
-        return input -> curve(spring.getInterpolation(input), 0.68f);
+        return input -> curve(spring.getInterpolation(input), 0.88f);
     }
 
-    /** Optional curved arc Y interpolator (AppGenieTrajectory p^0.52). */
+    /** Subtle curved arc Y interpolator for iOS app open. */
     public static Interpolator arcY(Interpolator spring) {
-        return input -> curve(spring.getInterpolation(input), 0.52f);
+        return input -> curve(spring.getInterpolation(input), 0.82f);
     }
 
-    /** Closing spring stiffness derived from iOneUi's close response (0.336 s / speed). */
+    /** Closing spring stiffness derived from iOneUi's close response (0.310 s / speed). */
     public static float closeStiffness(Context context) {
         double response = CLOSE_RESPONSE_BASE / speedScale(context, SETTING_CLOSE_SPEED);
         double omega = (2.0 * Math.PI) / Math.max(0.08, response);
-        return (float) Math.max(120.0, Math.min(1200.0, omega * omega));
+        return (float) Math.max(160.0, Math.min(1200.0, omega * omega));
     }
 
-    /** Closing spring damping ratio (0.88 default for iOS 27 bounce, 1.0 for CPI Genie). */
+    /** Closing spring damping ratio (elastic landing bounce for iOS 27, smooth glide for CPI). */
     public static float closeDamping(Context context) {
-        return (float) damping(context);
+        if (mode(context) == MODE_CPI_GENIE) return 0.96f;
+        return (float) Math.max(0.55, Math.min(0.95, damping(context) * 0.86));
     }
 
     /**
-     * Droplet corner morph from Ba31kGenieMotion.droplet: inflates the window corner radius into
-     * a liquid capsule near the icon, then smoothly relaxes.
+     * Gentle liquid-droplet corner cushion: keeps corners lush during launch/close without
+     * over-inflating the full-screen window into an oval mid-flight.
      */
     public static float dropletRadius(
             float baseRadius, float maxRadius, float progress, boolean opening) {
         double phase = opening ? progress : (1.0 - progress);
-        double hold = opening ? 0.12 : 0.17;
-        double boost = ease(phase / 0.06) * (1.0 - ease((phase - hold) / 0.40));
-        if (boost <= 0.001 || maxRadius <= baseRadius) return baseRadius;
-        return (float) (baseRadius + (maxRadius - baseRadius) * boost * 0.85);
+        double hold = opening ? 0.10 : 0.16;
+        double boost = ease(phase / 0.08) * (1.0 - ease((phase - hold) / 0.36));
+        float cap = Math.min(maxRadius, baseRadius * 1.45f);
+        if (boost <= 0.001 || cap <= baseRadius) return baseRadius;
+        return (float) (baseRadius + (cap - baseRadius) * boost * 0.35);
     }
 
-    /**
-     * Genie horizontal funnel shear toward the launching icon (derived from Ba31kGenieMotion
-     * anchor shift): tilts the window toward its icon mid-flight, then settles to 0.
-     */
-    public static float genieSkewX(float iconCenterX, float screenWidth, float progress) {
-        if (screenWidth <= 1f || progress <= 0.005f || progress >= 0.995f) return 0f;
-        float anchor = Math.max(-0.5f, Math.min(0.5f, (iconCenterX / screenWidth) - 0.5f));
-        double env = ease(progress / 0.12) * (1.0 - ease((progress - 0.15) / 0.65));
-        return (float) (-anchor * env * 0.28);
+    /** Smooth early-rounding corner radius curve for iOS app close. */
+    public static float closeCornerRadius(
+            float startRadius, float endRadius, float progress, boolean droplet) {
+        float p = Math.max(0f, Math.min(1f, progress));
+        float shaped = (float) Math.pow(p, 0.72);
+        float base = startRadius + (endRadius - startRadius) * shaped;
+        if (!droplet) return base;
+        return dropletRadius(base, Math.max(startRadius, endRadius) * 1.35f, p, false);
     }
 
     private static double ease(double value) {
@@ -193,7 +194,7 @@ public final class IosAppMotion {
             if (input >= 1.0f) return 1.0f;
             double val = evaluateRaw(input * mDurationSec) * mEndNormalization;
             if (!Double.isFinite(val)) return input;
-            return (float) Math.max(0.0, Math.min(1.08, val));
+            return (float) Math.max(0.0, Math.min(1.0, val));
         }
 
         private double evaluateRaw(double seconds) {

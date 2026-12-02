@@ -989,11 +989,14 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
             FloatProp mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
                     prop.finalAppIconScale, openInterp);
-            // [PenguinOS / iOneUi] With ColorOS or iOS motion the icon hands over to the window at once.
-            FloatProp mIconAlpha = new FloatProp(prop.iconAlphaStart, 0f, (mCosLaunch || iosMotion)
-                    ? clampToDuration(LINEAR, 0, COS_LAUNCH_ALPHA_DURATION, APP_LAUNCH_DURATION)
-                    : clampToDuration(LINEAR, APP_LAUNCH_ALPHA_START_DELAY,
-                            APP_LAUNCH_ALPHA_DURATION, APP_LAUNCH_DURATION));
+            // [PenguinOS / iOneUi] With ColorOS or iOS motion the icon hands over smoothly early.
+            FloatProp mIconAlpha = new FloatProp(prop.iconAlphaStart, 0f, iosMotion
+                    ? clampToDuration(LINEAR, 16, 75, openDuration)
+                    : (mCosLaunch
+                            ? clampToDuration(LINEAR, 0, COS_LAUNCH_ALPHA_DURATION,
+                                    APP_LAUNCH_DURATION)
+                            : clampToDuration(LINEAR, APP_LAUNCH_ALPHA_START_DELAY,
+                                    APP_LAUNCH_ALPHA_DURATION, APP_LAUNCH_DURATION)));
 
             FloatProp mWindowRadius = new FloatProp(initialWindowRadius,
                     getWindowCornerRadius(mLauncher), openInterp);
@@ -1110,16 +1113,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                     if (target.mode == MODE_OPENING) {
                         matrix.setScale(scale, scale);
-                        if (iosMotion && rotationChange == 0) {
-                            float skewX = com.android.launcher3.picked.IosAppMotion.genieSkewX(
-                                    launcherIconBounds.centerX() + dragLayerBounds[0],
-                                    mDeviceProfile.getDeviceProperties().getWidthPx(),
-                                    percent);
-                            if (Math.abs(skewX) > 0.0005f) {
-                                matrix.postSkew(skewX, 0f,
-                                        scaledCropWidth * 0.5f, scaledCropHeight * 0.5f);
-                            }
-                        }
                         if (rotationChange == 1) {
                             matrix.postTranslate(windowTransY0,
                                     mDeviceProfile.getDeviceProperties().getWidthPx() - (windowTransX0 + scaledCropWidth));
