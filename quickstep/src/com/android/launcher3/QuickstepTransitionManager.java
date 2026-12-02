@@ -688,13 +688,18 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         AnimatorSet launcherAnimator = new AnimatorSet();
         Runnable endListener;
 
+        final boolean iosMotion = com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher);
+        final float workspaceTargetScale = iosMotion
+                ? com.android.launcher3.picked.IosAppMotion.WORKSPACE_ZOOM_IN_SCALE
+                : mDeviceProfile.mWorkspaceProfile.getWorkspaceContentScale();
+
         float[] alphas = isAppOpening
                 ? new float[]{1, 0}
                 : new float[]{0, 1};
 
         float[] scales = isAppOpening
-                ? new float[]{1, mDeviceProfile.mWorkspaceProfile.getWorkspaceContentScale()}
-                : new float[]{mDeviceProfile.mWorkspaceProfile.getWorkspaceContentScale(), 1};
+                ? new float[]{1, workspaceTargetScale}
+                : new float[]{workspaceTargetScale, 1};
 
         // Pause expensive view updates as they can lead to layer thrashing and skipped frames.
         mLauncher.pauseExpensiveViewUpdates();
@@ -755,6 +760,12 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 viewsToAnimate.add(hotseat);
             }
 
+            final long iosScaleDuration = iosMotion
+                    ? com.android.launcher3.picked.IosAppMotion.openSpring(mLauncher).getDurationMs()
+                    : CONTENT_SCALE_DURATION;
+            final Interpolator iosScaleInterp = iosMotion
+                    ? com.android.launcher3.picked.IosAppMotion.openSpring(mLauncher)
+                    : DECELERATE_1_5;
             viewsToAnimate.forEach(view -> {
                 view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
@@ -763,7 +774,10 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 // TODO(b/367591368): ideally these animations would be refactored to be
                 //  controlled centrally so each instances doesn't need to care about this
                 //  coordination.
-                float[] scale = new float[]{view.getScaleX(), scales[1]};
+                float startScale = (!isAppOpening && iosMotion && view.getScaleX() == 1f)
+                        ? scales[0]
+                        : view.getScaleX();
+                float[] scale = new float[]{startScale, scales[1]};
 
                 // Cancel any ongoing animations. This is necessary to avoid a conflict between
                 // e.g. the unfinished animation triggered when closing an app back to Home and
@@ -773,14 +787,27 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 Animations.Companion.setOngoingAnimation(view, launcherAnimator);
 
                 ObjectAnimator scaleAnim = ObjectAnimator.ofFloat(view, SCALE_PROPERTY, scale)
-                        .setDuration(CONTENT_SCALE_DURATION);
-                scaleAnim.setInterpolator(DECELERATE_1_5);
+                        .setDuration(iosScaleDuration);
+                scaleAnim.setInterpolator(iosScaleInterp);
                 launcherAnimator.play(scaleAnim);
+
+                if (iosMotion) {
+                    float targetAlpha = isAppOpening ? 0.25f : 1f;
+                    float startAlphaVal = (!isAppOpening && view.getAlpha() == 1f)
+                            ? 0.25f
+                            : view.getAlpha();
+                    ObjectAnimator alphaAnim = ObjectAnimator.ofFloat(
+                                    view, View.ALPHA, startAlphaVal, targetAlpha)
+                            .setDuration(isAppOpening ? 220 : 280);
+                    alphaAnim.setInterpolator(DECELERATE_1_5);
+                    launcherAnimator.play(alphaAnim);
+                }
             });
 
             endListener = () -> {
                 viewsToAnimate.forEach(view -> {
                     SCALE_PROPERTY.set(view, 1f);
+                    view.setAlpha(1f);
                     view.setLayerType(View.LAYER_TYPE_NONE, null);
 
                     // Reset the cached animation.

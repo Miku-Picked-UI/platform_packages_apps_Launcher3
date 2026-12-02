@@ -38,9 +38,12 @@ public final class IosAppMotion {
     public static final String SETTING_DROPLET = "picked_ios_app_droplet";
     public static final String SETTING_ARC = "picked_ios_app_arc";
 
-    private static final double OPEN_RESPONSE_BASE = 0.255;
-    private static final double CLOSE_RESPONSE_BASE = 0.310;
+    private static final double OPEN_RESPONSE_BASE = 0.340;
+    private static final double CLOSE_RESPONSE_BASE = 0.320;
     private static final double SETTLE_OMEGA_T = 8.60;
+
+    /** iOS homescreen fly-through scale (zooms IN toward user on open, settles back on close). */
+    public static final float WORKSPACE_ZOOM_IN_SCALE = 1.12f;
 
     private IosAppMotion() {}
 
