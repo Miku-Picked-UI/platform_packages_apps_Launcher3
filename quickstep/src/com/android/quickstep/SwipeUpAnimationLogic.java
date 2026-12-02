@@ -595,7 +595,7 @@ public abstract class SwipeUpAnimationLogic implements
 
         @Override
         public void onCancel() {
-            cleanUp();
+            cleanUp(true /* cancelled */);
             mAnimationFactory.onCancel();
         }
 
@@ -638,9 +638,13 @@ public abstract class SwipeUpAnimationLogic implements
             mTaskViewScaleY = mTargetTaskView.getScaleY();
         }
 
-        private void cleanUp() {
+        private void cleanUp(boolean cancelled) {
             if (mGenieOverlay != null) {
-                mGenieOverlay.detach();
+                if (cancelled) {
+                    mGenieOverlay.finishInParallel();
+                } else if (!mGenieOverlay.isFinishingInParallel()) {
+                    mGenieOverlay.detach();
+                }
             }
             if (mTargetTaskView == null) {
                 return;
@@ -662,7 +666,7 @@ public abstract class SwipeUpAnimationLogic implements
 
         @Override
         public void onAnimationSuccess(Animator animator) {
-            cleanUp();
+            cleanUp(false /* cancelled */);
             mHomeAnim.getAnimationPlayer().end();
         }
     }

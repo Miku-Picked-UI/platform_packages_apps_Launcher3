@@ -984,6 +984,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         final float finalShadowRadius = appTargetsAreTranslucent ? 0 : mMaxShadowRadius;
 
         final boolean iosMotion = com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher);
+        if (iosMotion) {
+            floatingView.disableTouchFastFinish();
+        }
         final boolean iosDroplet = iosMotion
                 && com.android.launcher3.picked.IosAppMotion.isDropletEnabled(mLauncher);
         final Interpolator openInterp;
@@ -1319,7 +1322,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 openingTargets.release();
             }
         });
-        floatingView.setFastFinishRunnable(animatorSet::end);
+        if (com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher)) {
+            floatingView.disableTouchFastFinish();
+        } else {
+            floatingView.setFastFinishRunnable(animatorSet::end);
+        }
 
         appAnimator.addUpdateListener(new MultiValueUpdateListener() {
             float mAppWindowScale = 1;
@@ -1780,17 +1787,21 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         closingWindowStartRectF.round(closingWindowStartRect);
         Rect closingWindowOriginalRect =
                 new Rect(0, 0, mDeviceProfile.getDeviceProperties().getWidthPx(), mDeviceProfile.getDeviceProperties().getHeightPx());
+        final boolean iosClose = com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher);
         if (floatingIconView != null) {
             anim.addAnimatorListener(floatingIconView);
             floatingIconView.setOnTargetChangeListener(anim::onTargetPositionChanged);
-            floatingIconView.setFastFinishRunnable(anim::end);
+            if (iosClose) {
+                floatingIconView.disableTouchFastFinish();
+            } else {
+                floatingIconView.setFastFinishRunnable(anim::end);
+            }
             FloatingIconView finalFloatingIconView = floatingIconView;
 
             // We want the window alpha to be 0 once this threshold is met, so that the
             // FloatingIconView can be seen morphing into the icon shape.
             final float windowAlphaThreshold = 1f - SHAPE_PROGRESS_DURATION;
 
-            final boolean iosClose = com.android.launcher3.picked.IosAppMotion.isEnabled(mLauncher);
             SpringAnimRunner runner = new SpringAnimRunner(targets, targetRect,
                     closingWindowStartRect, closingWindowOriginalRect, startWindowCornerRadius) {
                 @Override
@@ -1824,13 +1835,17 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                 @Override
                 public void onAnimationCancel(Animator animation) {
-                    runner.detachOverlay();
+                    runner.finishOverlayInParallel();
                 }
             });
         } else if (floatingWidget != null) {
             anim.addAnimatorListener(floatingWidget);
             floatingWidget.setOnTargetChangeListener(anim::onTargetPositionChanged);
-            floatingWidget.setFastFinishRunnable(anim::end);
+            if (iosClose) {
+                floatingWidget.disableTouchFastFinish();
+            } else {
+                floatingWidget.setFastFinishRunnable(anim::end);
+            }
 
             final float floatingWidgetAlpha = isTransluscent ? 0 : 1;
             FloatingWidgetView finalFloatingWidget = floatingWidget;
@@ -1857,7 +1872,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                 @Override
                 public void onAnimationCancel(Animator animation) {
-                    runner.detachOverlay();
+                    runner.finishOverlayInParallel();
                 }
             });
         } else {
@@ -1875,7 +1890,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                 @Override
                 public void onAnimationCancel(Animator animation) {
-                    runner.detachOverlay();
+                    runner.finishOverlayInParallel();
                 }
             });
         }
@@ -1885,6 +1900,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             @Override
             public void onAnimationStart(Animator animation) {
                 anim.start(mLauncher, mDeviceProfile, velocityPxPerS);
+            }
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                anim.cancel();
             }
         });
         return anim;
@@ -2640,8 +2660,19 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             }
         }
 
-        void detachOverlay() {
+        @Override
+        public void onCancel() {
+            finishOverlayInParallel();
+        }
+
+        void finishOverlayInParallel() {
             if (mGenieOverlay != null) {
+                mGenieOverlay.finishInParallel();
+            }
+        }
+
+        void detachOverlay() {
+            if (mGenieOverlay != null && !mGenieOverlay.isFinishingInParallel()) {
                 mGenieOverlay.detach();
             }
         }

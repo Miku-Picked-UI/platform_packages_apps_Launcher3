@@ -56,8 +56,11 @@ public final class GenieWarpOverlayView extends View {
     private final float mIconLeftFrac;
     private final float mIconWidthFrac;
     private final float mIconRow;
+    private final RectF mTargetIconBounds = new RectF();
     private final Rect mCaptureCrop;
     private final Object mCaptureToken = new Object();
+    private final float mCloseStiffness;
+    private final float mCloseDamping;
 
     private SurfaceControl mLeashCopy;
     private volatile Bitmap mBitmap;
@@ -68,8 +71,21 @@ public final class GenieWarpOverlayView extends View {
 
     private boolean mHasProj = false;
     private float mCornerRadius = 0f;
+    private float mBaseCornerRadius = 0f;
     private float mDrawAlpha = 0f;
     private float mLastOpenFraction = 0f;
+
+    // Velocity tracking + self-driven parallel completion when WM/Launcher interrupts a close.
+    private long mPrevUpdateNs = 0L;
+    private final RectF mPrevRect = new RectF();
+    private float mVelCx = 0f, mVelCy = 0f, mVelW = 0f, mVelH = 0f;
+    private boolean mParallelFinishing = false;
+    private long mParallelStartNs = 0L;
+    private long mParallelLastNs = 0L;
+    private float mParallelStartW = 1f;
+    private float mParallelStartOpenFrac = 1f;
+    private float mParallelStartAlpha = 1f;
+    private final Runnable mParallelFrame = this::stepParallelFinish;
 
     private GenieWarpOverlayView(
             Context context,
@@ -94,6 +110,9 @@ public final class GenieWarpOverlayView extends View {
                 ? IosAppMotion.openResponseSec(context)
                 : IosAppMotion.closeResponseSec(context);
         mDamping = (mode == IosAppMotion.MODE_CPI_GENIE) ? 1.0 : IosAppMotion.damping(context);
+        mCloseStiffness = IosAppMotion.closeStiffness(context);
+        mCloseDamping = IosAppMotion.closeDamping(context);
+        mTargetIconBounds.set(iconBounds);
 
         float sw = Math.max(1f, screenWidth);
         float sh = Math.max(1f, screenHeight);
@@ -276,9 +295,24 @@ public final class GenieWarpOverlayView extends View {
      */
     public boolean updateFrame(
             RectF rect, Rect contentCrop, float openFraction, float baseCornerRadius, float alpha) {
-        if (mDetached || rect == null || rect.width() < 1f || rect.height() < 1f) {
+        if (mDetached || mParallelFinishing || rect == null
+                || rect.width() < 1f || rect.height() < 1f) {
             return false;
         }
+        long nowNs = System.nanoTime();
+        if (mPrevUpdateNs > 0L && !mPrevRect.isEmpty()) {
+            float dt = (nowNs - mPrevUpdateNs) * 1e-9f;
+            if (dt > 0.001f && dt < 0.1f) {
+                float blend = 0.5f;
+                mVelCx = mVelCx * (1f - blend) + ((rect.centerX() - mPrevRect.centerX()) / dt) * blend;
+                mVelCy = mVelCy * (1f - blend) + ((rect.centerY() - mPrevRect.centerY()) / dt) * blend;
+                mVelW = mVelW * (1f - blend) + ((rect.width() - mPrevRect.width()) / dt) * blend;
+                mVelH = mVelH * (1f - blend) + ((rect.height() - mPrevRect.height()) / dt) * blend;
+            }
+        }
+        mPrevUpdateNs = nowNs;
+        mPrevRect.set(rect);
+        mBaseCornerRadius = baseCornerRadius;
         mDrawRect.set(rect);
         if (contentCrop != null && contentCrop.width() > 0 && contentCrop.height() > 0) {
             mContentCrop.set(contentCrop);
@@ -389,9 +423,141 @@ public final class GenieWarpOverlayView extends View {
         canvas.restore();
     }
 
+    /**
+     * Hands this closing overlay over to an independent self-driven spring loop so it finishes
+     * flying smoothly into its icon in parallel even after WM/Launcher cancels the closing
+     * transition (e.g. when the user immediately taps another app mid-close).
+     */
+    public void finishInParallel() {
+        if (mDetached || mParallelFinishing) return;
+        if (mOpening || mSecure || mBitmap == null || mBitmap.isRecycled()
+                || mDrawRect.isEmpty() || mTargetIconBounds.isEmpty() || mDrawAlpha <= 0.02f) {
+            detach();
+            return;
+        }
+        mParallelFinishing = true;
+        // Release SurfaceControl immediately so WM can start the next app with zero contention.
+        getCaptureHandler().removeCallbacksAndMessages(mCaptureToken);
+        SurfaceControl sc = mLeashCopy;
+        mLeashCopy = null;
+        if (sc != null) {
+            getCaptureHandler().post(() -> {
+                try {
+                    sc.release();
+                } catch (Throwable ignored) {}
+            });
+        }
+        long now = System.nanoTime();
+        mParallelStartNs = now;
+        mParallelLastNs = now;
+        mParallelStartW = Math.max(mDrawRect.width(), mTargetIconBounds.width() + 1f);
+        mParallelStartOpenFrac = Math.max(0.05f, mLastOpenFraction);
+        mParallelStartAlpha = mDrawAlpha;
+        // Clamp tracked velocities so a dropped frame right before handoff never spikes.
+        mVelCx = Math.max(-8000f, Math.min(8000f, mVelCx));
+        mVelCy = Math.max(-8000f, Math.min(8000f, mVelCy));
+        mVelW = Math.max(-8000f, Math.min(8000f, mVelW));
+        mVelH = Math.max(-8000f, Math.min(8000f, mVelH));
+        postOnAnimation(mParallelFrame);
+    }
+
+    public boolean isFinishingInParallel() {
+        return mParallelFinishing;
+    }
+
+    private void stepParallelFinish() {
+        if (mDetached || !mParallelFinishing) return;
+        long now = System.nanoTime();
+        float dt = Math.min(0.033f, Math.max(0.001f, (now - mParallelLastNs) * 1e-9f));
+        mParallelLastNs = now;
+
+        float cx = mDrawRect.centerX();
+        float cy = mDrawRect.centerY();
+        float w = mDrawRect.width();
+        float h = mDrawRect.height();
+
+        float targetCx = mTargetIconBounds.centerX();
+        float targetCy = mTargetIconBounds.centerY();
+        float targetW = Math.max(1f, mTargetIconBounds.width());
+        float targetH = Math.max(1f, mTargetIconBounds.height());
+
+        float kx = mCloseStiffness * 1.15f;
+        float ky = mCloseStiffness * 0.88f;
+        float ks = mCloseStiffness * 1.10f;
+        float cxDamp = 2f * Math.min(0.96f, mCloseDamping * 1.06f) * (float) Math.sqrt(kx);
+        float cyDamp = 2f * mCloseDamping * (float) Math.sqrt(ky);
+        float csDamp = 2f * Math.min(0.96f, mCloseDamping * 1.02f) * (float) Math.sqrt(ks);
+
+        // Semi-implicit Euler sub-steps (2x) for unconditionally stable 120Hz spring physics.
+        float subDt = dt * 0.5f;
+        for (int i = 0; i < 2; i++) {
+            mVelCx += (-kx * (cx - targetCx) - cxDamp * mVelCx) * subDt;
+            mVelCy += (-ky * (cy - targetCy) - cyDamp * mVelCy) * subDt;
+            mVelW += (-ks * (w - targetW) - csDamp * mVelW) * subDt;
+            mVelH += (-ks * (h - targetH) - csDamp * mVelH) * subDt;
+            cx += mVelCx * subDt;
+            cy += mVelCy * subDt;
+            w = Math.max(targetW * 0.6f, w + mVelW * subDt);
+            h = Math.max(targetH * 0.6f, h + mVelH * subDt);
+        }
+
+        mDrawRect.set(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
+        float span = Math.max(1f, mParallelStartW - targetW);
+        float fracLeft = Math.max(0f, Math.min(1f, (w - targetW) / span));
+        mLastOpenFraction = mParallelStartOpenFrac * fracLeft;
+        float progress = 1f - mLastOpenFraction;
+        mDrawAlpha = Math.min(mParallelStartAlpha,
+                1f - Math.max(0f, Math.min(1f, (progress - 0.62f) / 0.26f)));
+
+        AppWindowDeformation def = mGenie.sample(
+                mLastOpenFraction,
+                mIconLeftFrac,
+                mIconWidthFrac,
+                mIconRow,
+                mStrength,
+                mResponse,
+                mDamping,
+                1.0,
+                false,
+                now);
+        if (def != null && def != AppWindowDeformation.IDENTITY
+                && def.isVisible(w, h)) {
+            mHasProj = def.writeProjectiveMatrix(
+                    mProjMatrix, mDrawRect.left, mDrawRect.top, w, h, mScratch16);
+        } else {
+            mHasProj = false;
+            mProjMatrix.reset();
+        }
+        float maxCapsule = Math.min(w, h) * 0.5f;
+        if (mDroplet) {
+            float droplet = Ba31kGenieMotion.droplet(mLastOpenFraction, false, 1.0);
+            float base = Math.min(Math.max(mBaseCornerRadius, maxCapsule * progress), maxCapsule);
+            mCornerRadius = base + (maxCapsule - base) * droplet * 0.92f;
+        } else {
+            mCornerRadius = Math.min(mBaseCornerRadius, maxCapsule);
+        }
+
+        boolean settled = (Math.abs(cx - targetCx) < 1.5f
+                && Math.abs(cy - targetCy) < 1.5f
+                && Math.abs(w - targetW) < 2f
+                && Math.abs(mVelCx) < 40f
+                && Math.abs(mVelCy) < 40f)
+                || mDrawAlpha <= 0.01f
+                || (now - mParallelStartNs) > 700_000_000L;
+
+        invalidate();
+        if (settled) {
+            detach();
+        } else {
+            postOnAnimation(mParallelFrame);
+        }
+    }
+
     public void detach() {
         if (mDetached) return;
         mDetached = true;
+        mParallelFinishing = false;
+        removeCallbacks(mParallelFrame);
         getCaptureHandler().removeCallbacksAndMessages(mCaptureToken);
         ViewGroup parent = (ViewGroup) getParent();
         if (parent != null) {

@@ -496,6 +496,14 @@ public class FloatingIconView extends FrameLayout implements
         mFastFinishRunnable = runnable;
     }
 
+    /**
+     * Prevents touch-down on DragLayer from prematurely fast-finishing this floating icon so
+     * parallel animations can run to natural completion.
+     */
+    public void disableTouchFastFinish() {
+        mListenerView.setListener(null);
+    }
+
     @Override
     public void fastFinish() {
         if (mFastFinishRunnable != null) {

@@ -138,6 +138,14 @@ public class FloatingWidgetView extends FrameLayout implements AnimatorListener,
         mFastFinishRunnable = runnable;
     }
 
+    /**
+     * Prevents touch-down on DragLayer from prematurely fast-finishing this floating widget so
+     * parallel animations can run to natural completion.
+     */
+    public void disableTouchFastFinish() {
+        mListenerView.setListener(null);
+    }
+
     /** Callback at the end or early exit of the animation. */
     @Override
     public void fastFinish() {

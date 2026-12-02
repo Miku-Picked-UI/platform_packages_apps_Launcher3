@@ -179,7 +179,11 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                 mSiblingAnimation.addAnimatorListener(floatingIconView);
                 floatingIconView.setOnTargetChangeListener(
                         mSiblingAnimation::onTargetPositionChanged);
-                floatingIconView.setFastFinishRunnable(mSiblingAnimation::end);
+                if (iosMotion) {
+                    floatingIconView.disableTouchFastFinish();
+                } else {
+                    floatingIconView.setFastFinishRunnable(mSiblingAnimation::end);
+                }
             }
 
             @Override
@@ -288,7 +292,11 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                 mSiblingAnimation.addAnimatorListener(floatingWidgetView);
                 floatingWidgetView.setOnTargetChangeListener(
                         mSiblingAnimation::onTargetPositionChanged);
-                floatingWidgetView.setFastFinishRunnable(mSiblingAnimation::end);
+                if (com.android.launcher3.picked.IosAppMotion.isEnabled(mContext)) {
+                    floatingWidgetView.disableTouchFastFinish();
+                } else {
+                    floatingWidgetView.setFastFinishRunnable(mSiblingAnimation::end);
+                }
             }
 
             @Override
