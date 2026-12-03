@@ -57,6 +57,7 @@ public class NavHandleLongPressHandler {
     protected final ContextualSearchInvoker mContextualSearchInvoker;
     protected final StatsLogManager mStatsLogManager;
     private boolean mPendingInvocation;
+    private boolean mSearchHintStarted;
     protected final TopTaskTracker mTopTaskTracker;
     private final ContextualSearchStateManager mContextualSearchStateManager;
 
@@ -101,13 +102,17 @@ public class NavHandleLongPressHandler {
     final Runnable getLongPressRunnable(NavHandle navHandle, int displayId) {
         if (!isContextualSearchEntrypointEnabled(navHandle)) {
             Log.i(TAG, "Contextual Search invocation failed: entry point disabled");
-            mVibratorWrapper.cancelVibrate();
+            if (mSearchHintStarted) {
+                mVibratorWrapper.cancelVibrate();
+            }
             return null;
         }
 
         if (!mContextualSearchInvoker.runContextualSearchInvocationChecksAndLogFailures()) {
             Log.i(TAG, "Contextual Search invocation failed: precondition not satisfied");
-            mVibratorWrapper.cancelVibrate();
+            if (mSearchHintStarted) {
+                mVibratorWrapper.cancelVibrate();
+            }
             return null;
         }
 
@@ -151,9 +156,11 @@ public class NavHandleLongPressHandler {
     @VisibleForTesting
     final void onTouchStarted(NavHandle navHandle) {
         mPendingInvocation = false;
+        mSearchHintStarted = false;
         if (isContextualSearchEntrypointEnabled(navHandle)
                 && mContextualSearchInvoker.runContextualSearchInvocationChecksAndLogFailures()) {
             Log.i(TAG, "Contextual Search invocation: touch started");
+            mSearchHintStarted = true;
             startNavBarAnimation(navHandle);
         }
     }
@@ -167,6 +174,10 @@ public class NavHandleLongPressHandler {
      */
     @VisibleForTesting
     final void onTouchFinished(NavHandle navHandle, String reason) {
+        if (!mSearchHintStarted && !mPendingInvocation) {
+            return;
+        }
+        mSearchHintStarted = false;
         Log.i(TAG, "Contextual Search invocation: touch finished with reason: " + reason);
 
         if (!DeviceConfigWrapper.get().getShrinkNavHandleOnPress() || !mPendingInvocation) {

@@ -27,6 +27,7 @@ import static com.android.quickstep.util.SystemActionConstants.SYSTEM_ACTION_ID_
 
 import android.app.PendingIntent;
 import android.app.RemoteAction;
+import android.app.contextualsearch.ContextualSearchManager;
 import android.content.Context;
 import android.content.IIntentReceiver;
 import android.content.IIntentSender;
@@ -213,13 +214,19 @@ public class ContextualSearchStateManager  {
     @CallSuper
     @WorkerThread
     protected void requestUpdateProperties() {
-        // Check that Contextual Search intent filters are enabled.
-        Intent csIntent = new Intent(ACTION_LAUNCH_CONTEXTUAL_SEARCH).setPackage(
-                mContextualSearchPackage);
-        mIsContextualSearchIntentAvailable =
-                !mContext.getPackageManager().queryIntentActivities(csIntent,
-                        PackageManager.MATCH_DIRECT_BOOT_AWARE
-                                | PackageManager.MATCH_DIRECT_BOOT_UNAWARE).isEmpty();
+        // Check that Contextual Search is available on this device and has an enabled entrypoint
+        // activity for the configured package.
+        boolean intentAvailable = false;
+        if (mContextualSearchPackage != null && !mContextualSearchPackage.isEmpty()) {
+            Intent csIntent = new Intent(ACTION_LAUNCH_CONTEXTUAL_SEARCH).setPackage(
+                    mContextualSearchPackage);
+            intentAvailable = !mContext.getPackageManager().queryIntentActivities(csIntent,
+                    PackageManager.MATCH_DIRECT_BOOT_AWARE
+                            | PackageManager.MATCH_DIRECT_BOOT_UNAWARE).isEmpty();
+        }
+        ContextualSearchManager csm = mContext.getSystemService(ContextualSearchManager.class);
+        boolean serviceAvailable = (csm != null) && csm.isContextualSearchAvailable();
+        mIsContextualSearchIntentAvailable = intentAvailable && serviceAvailable;
 
         addEventLog("Updated isContextualSearchIntentAvailable",
                 mIsContextualSearchIntentAvailable);

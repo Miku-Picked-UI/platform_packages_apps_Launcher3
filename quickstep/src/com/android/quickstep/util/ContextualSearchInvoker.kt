@@ -21,6 +21,7 @@ import android.app.contextualsearch.ContextualSearchManager
 import android.app.contextualsearch.ContextualSearchManager.ENTRYPOINT_LONG_PRESS_HOME
 import android.app.contextualsearch.ContextualSearchManager.FEATURE_CONTEXTUAL_SEARCH
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
 import android.view.Display.DEFAULT_DISPLAY
 import androidx.annotation.VisibleForTesting
@@ -84,10 +85,24 @@ internal constructor(
         context.getSystemService(ContextualSearchManager::class.java),
     )
 
+    private fun hasContextualSearchPermission(): Boolean {
+        return context.checkSelfPermission(ACCESS_CONTEXTUAL_SEARCH_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun canInvokeContextualSearch(): Boolean {
+        return contextualSearchManager != null &&
+            context.packageManager.hasSystemFeature(FEATURE_CONTEXTUAL_SEARCH) &&
+            hasContextualSearchPermission()
+    }
+
     /** @return Array of AssistUtils.INVOCATION_TYPE_* that we want to handle instead of SysUI. */
     fun getSysUiAssistOverrideInvocationTypes(): IntArray {
         val overrideInvocationTypes = com.android.launcher3.util.IntArray()
-        if (context.packageManager.hasSystemFeature(FEATURE_CONTEXTUAL_SEARCH)) {
+        if (
+            canInvokeContextualSearch() &&
+                contextualSearchStateManager.isContextualSearchIntentAvailable
+        ) {
             overrideInvocationTypes.add(AssistUtils.INVOCATION_TYPE_HOME_BUTTON_LONG_PRESS)
         }
         return overrideInvocationTypes.toArray()
@@ -103,8 +118,11 @@ internal constructor(
         config: ContextualSearchConfig? = null,
     ): Boolean {
         if (invocationType == AssistUtils.INVOCATION_TYPE_HOME_BUTTON_LONG_PRESS) {
-            if (!context.packageManager.hasSystemFeature(FEATURE_CONTEXTUAL_SEARCH)) {
-                // When Contextual Search is disabled, fall back to Assistant.
+            if (
+                !canInvokeContextualSearch() ||
+                    !contextualSearchStateManager.isContextualSearchIntentAvailable
+            ) {
+                // When Contextual Search is unavailable, fall back to Assistant.
                 return false
             }
 
@@ -154,6 +172,11 @@ internal constructor(
         ) {
             Log.i(TAG, "Contextual Search invocation failed: no ContextualSearchManager")
             statsLogManager.logger().log(LAUNCHER_LAUNCH_ASSISTANT_FAILED_SERVICE_ERROR)
+            return false
+        }
+        if (!hasContextualSearchPermission()) {
+            Log.i(TAG, "Contextual Search invocation failed: missing ACCESS_CONTEXTUAL_SEARCH")
+            statsLogManager.logger().log(LAUNCHER_LAUNCH_OMNI_FAILED_NOT_AVAILABLE)
             return false
         }
         if (!contextualSearchStateManager.isContextualSearchSettingEnabled) {
@@ -213,20 +236,21 @@ internal constructor(
         withHaptic: Boolean = false,
         config: ContextualSearchConfig? = null,
     ): Boolean {
+        val csm = contextualSearchManager ?: return false
+        if (!canInvokeContextualSearch()) {
+            return false
+        }
         if (withHaptic && DeviceConfigWrapper.get().enableSearchHapticCommit) {
             contextualSearchHapticManager.vibrateForSearch()
-        }
-        if (contextualSearchManager == null) {
-            return false
         }
         val recentsContainerInterface = getRecentsContainerInterface()
         if (recentsContainerInterface?.isInLiveTileMode() == true) {
             Log.i(TAG, "Contextual Search invocation attempted: live tile")
             endLiveTileMode(recentsContainerInterface) {
-                contextualSearchManager.startContextualSearch(entryPoint, config)
+                csm.startContextualSearch(entryPoint, config)
             }
         } else {
-            contextualSearchManager.startContextualSearch(entryPoint, config)
+            csm.startContextualSearch(entryPoint, config)
         }
         return true
     }
@@ -275,6 +299,8 @@ internal constructor(
 
     companion object {
         private const val TAG = "ContextualSearchInvoker"
+        private const val ACCESS_CONTEXTUAL_SEARCH_PERMISSION =
+            "android.permission.ACCESS_CONTEXTUAL_SEARCH"
         const val SHADE_EXPANDED_SYSUI_FLAGS =
             QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED or
                 QuickStepContract.SYSUI_STATE_QUICK_SETTINGS_EXPANDED
