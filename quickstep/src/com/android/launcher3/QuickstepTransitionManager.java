@@ -600,7 +600,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             @NonNull RemoteAnimationTarget[] appTargets,
             @NonNull RemoteAnimationTarget[] wallpaperTargets,
             @NonNull RemoteAnimationTarget[] nonAppTargets,
-            boolean launcherClosing) {
+            boolean launcherClosing,
+            @Nullable RunnableList onEndCallback) {
         // Set the state animation first so that any state listeners are called
         // before our internal listeners.
         mLauncher.getStateManager().setCurrentAnimation(anim);
@@ -608,7 +609,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         // Note: the targetBounds are relative to the launcher
         int startDelay = getSingleFrameMs(mLauncher);
         Animator windowAnimator = getOpeningWindowAnimators(
-                v, appTargets, wallpaperTargets, nonAppTargets, launcherClosing);
+                v, appTargets, wallpaperTargets, nonAppTargets, launcherClosing, onEndCallback);
         windowAnimator.setStartDelay(startDelay);
         anim.play(windowAnimator);
         if (launcherClosing) {
@@ -631,10 +632,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             @NonNull RemoteAnimationTarget[] appTargets,
             @NonNull RemoteAnimationTarget[] wallpaperTargets,
             @NonNull RemoteAnimationTarget[] nonAppTargets,
-            boolean launcherClosing) {
+            boolean launcherClosing,
+            @Nullable RunnableList onEndCallback) {
         mLauncher.getStateManager().setCurrentAnimation(anim);
         anim.play(getOpeningWindowAnimatorsForWidget(
-                v, appTargets, wallpaperTargets, nonAppTargets, launcherClosing));
+                v, appTargets, wallpaperTargets, nonAppTargets, launcherClosing, onEndCallback));
     }
 
     /**
@@ -867,7 +869,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             RemoteAnimationTarget[] appTargets,
             RemoteAnimationTarget[] wallpaperTargets,
             RemoteAnimationTarget[] nonAppTargets,
-            boolean launcherClosing) {
+            boolean launcherClosing,
+            @Nullable RunnableList onEndCallback) {
         RemoteAnimationTargets openingTargets = new RemoteAnimationTargets(appTargets,
                 wallpaperTargets, nonAppTargets, MODE_OPENING);
         int rotationChange = getRotationChange(appTargets);
@@ -987,6 +990,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         if (iosMotion) {
             floatingView.disableTouchFastFinish();
         }
+        if (onEndCallback != null) {
+            onEndCallback.add(floatingView::fastFinish);
+        }
         final boolean iosDroplet = iosMotion
                 && com.android.launcher3.picked.IosAppMotion.isDropletEnabled(mLauncher);
         final Interpolator openInterp;
@@ -1039,6 +1045,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
         final com.android.launcher3.picked.GenieWarpOverlayView genieOverlay = genieOverlayInit;
         if (genieOverlay != null) {
+            if (onEndCallback != null) {
+                onEndCallback.add(genieOverlay::detach);
+            }
             appAnimator.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation) {
@@ -1276,7 +1285,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     private Animator getOpeningWindowAnimatorsForWidget(LauncherAppWidgetHostView v,
             RemoteAnimationTarget[] appTargets,
             RemoteAnimationTarget[] wallpaperTargets,
-            RemoteAnimationTarget[] nonAppTargets, boolean launcherClosing) {
+            RemoteAnimationTarget[] nonAppTargets, boolean launcherClosing,
+            @Nullable RunnableList onEndCallback) {
         Rect windowTargetBounds = getWindowTargetBounds(appTargets, getRotationChange(appTargets));
         boolean appTargetsAreTranslucent = areAllTargetsTranslucent(appTargets);
 
@@ -1326,6 +1336,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             floatingView.disableTouchFastFinish();
         } else {
             floatingView.setFastFinishRunnable(animatorSet::end);
+        }
+        if (onEndCallback != null) {
+            onEndCallback.add(floatingView::fastFinish);
         }
 
         appAnimator.addUpdateListener(new MultiValueUpdateListener() {
@@ -2275,7 +2288,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             final boolean skipFirstFrame;
             if (launchingFromWidget) {
                 composeWidgetLaunchAnimator(anim, (LauncherAppWidgetHostView) mV, appTargets,
-                        wallpaperTargets, nonAppTargets, launcherClosing);
+                        wallpaperTargets, nonAppTargets, launcherClosing, mOnEndCallback);
                 addCujInstrumentation(anim, Cuj.CUJ_LAUNCHER_APP_LAUNCH_FROM_WIDGET);
                 skipFirstFrame = true;
             } else if (launchingFromRecents) {
@@ -2286,7 +2299,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 skipFirstFrame = true;
             } else {
                 composeIconLaunchAnimator(anim, mV, appTargets, wallpaperTargets, nonAppTargets,
-                        launcherClosing);
+                        launcherClosing, mOnEndCallback);
                 addCujInstrumentation(anim, Cuj.CUJ_LAUNCHER_APP_LAUNCH_FROM_ICON);
                 skipFirstFrame = false;
             }

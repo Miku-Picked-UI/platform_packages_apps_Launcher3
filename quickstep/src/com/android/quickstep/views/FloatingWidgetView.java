@@ -138,12 +138,17 @@ public class FloatingWidgetView extends FrameLayout implements AnimatorListener,
         mFastFinishRunnable = runnable;
     }
 
+    private final Runnable mSafetyFinish = this::fastFinish;
+
     /**
      * Prevents touch-down on DragLayer from prematurely fast-finishing this floating widget so
-     * parallel animations can run to natural completion.
+     * parallel animations can run to natural completion. A safety watchdog ensures an aborted
+     * transition can never leave a floating widget stuck on the homescreen.
      */
     public void disableTouchFastFinish() {
         mListenerView.setListener(null);
+        removeCallbacks(mSafetyFinish);
+        postDelayed(mSafetyFinish, 1500L);
     }
 
     /** Callback at the end or early exit of the animation. */
@@ -279,6 +284,7 @@ public class FloatingWidgetView extends FrameLayout implements AnimatorListener,
     }
 
     private void finish(QuickstepLauncher launcher, DragLayer dragLayer) {
+        removeCallbacks(mSafetyFinish);
         mAppWidgetView.setAlpha(1f);
         GhostView.removeGhost(mAppWidgetView);
         ((ViewGroup) dragLayer.getParent()).removeView(this);
@@ -299,6 +305,7 @@ public class FloatingWidgetView extends FrameLayout implements AnimatorListener,
     }
 
     private void recycle() {
+        removeCallbacks(mSafetyFinish);
         mIconOffsetY = 0;
         mEndRunnable = null;
         mFastFinishRunnable = null;

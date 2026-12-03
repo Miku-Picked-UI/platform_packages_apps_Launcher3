@@ -496,12 +496,17 @@ public class FloatingIconView extends FrameLayout implements
         mFastFinishRunnable = runnable;
     }
 
+    private final Runnable mSafetyFinish = this::fastFinish;
+
     /**
      * Prevents touch-down on DragLayer from prematurely fast-finishing this floating icon so
-     * parallel animations can run to natural completion.
+     * parallel animations can run to natural completion. A safety watchdog ensures an aborted
+     * transition can never leave a floating icon stuck on the homescreen.
      */
     public void disableTouchFastFinish() {
         mListenerView.setListener(null);
+        removeCallbacks(mSafetyFinish);
+        postDelayed(mSafetyFinish, 1500L);
     }
 
     @Override
@@ -537,7 +542,9 @@ public class FloatingIconView extends FrameLayout implements
     }
 
     @Override
-    public void onAnimationCancel(Animator animator) {}
+    public void onAnimationCancel(Animator animator) {
+        onAnimationEnd(animator);
+    }
 
     @Override
     public void onAnimationRepeat(Animator animator) {}
@@ -705,6 +712,7 @@ public class FloatingIconView extends FrameLayout implements
     }
 
     private void finish(DragLayer dragLayer) {
+        removeCallbacks(mSafetyFinish);
         ((ViewGroup) dragLayer.getParent()).removeView(this);
         dragLayer.removeView(mListenerView);
         recycle();
@@ -712,6 +720,7 @@ public class FloatingIconView extends FrameLayout implements
     }
 
     private void recycle() {
+        removeCallbacks(mSafetyFinish);
         setTranslationX(0);
         setTranslationY(0);
         setScaleX(1);

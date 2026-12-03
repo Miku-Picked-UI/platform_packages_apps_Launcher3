@@ -83,9 +83,11 @@ public final class GenieWarpOverlayView extends View {
     private long mParallelStartNs = 0L;
     private long mParallelLastNs = 0L;
     private float mParallelStartW = 1f;
+    private float mParallelStartDist = 1f;
     private float mParallelStartOpenFrac = 1f;
     private float mParallelStartAlpha = 1f;
     private final Runnable mParallelFrame = this::stepParallelFinish;
+    private final Runnable mSafetyDetach = this::detach;
 
     private GenieWarpOverlayView(
             Context context,
@@ -178,6 +180,8 @@ public final class GenieWarpOverlayView extends View {
             parent.addView(view, lp);
         }
         view.triggerCaptures();
+        // Safety watchdog: an aborted WM transition can never leave a stale overlay stuck on home.
+        view.postDelayed(view.mSafetyDetach, 1600L);
         return view;
     }
 
@@ -455,6 +459,9 @@ public final class GenieWarpOverlayView extends View {
         mParallelStartNs = now;
         mParallelLastNs = now;
         mParallelStartW = Math.max(mDrawRect.width(), mTargetIconBounds.width() + 1f);
+        mParallelStartDist = Math.max(1f, (float) Math.hypot(
+                mDrawRect.centerX() - mTargetIconBounds.centerX(),
+                mDrawRect.centerY() - mTargetIconBounds.centerY()));
         mParallelStartOpenFrac = Math.max(0.05f, mLastOpenFraction);
         mParallelStartAlpha = mDrawAlpha;
         // Clamp tracked velocities so a dropped frame right before handoff never spikes.
@@ -462,6 +469,8 @@ public final class GenieWarpOverlayView extends View {
         mVelCy = Math.max(-8000f, Math.min(8000f, mVelCy));
         mVelW = Math.max(-8000f, Math.min(8000f, mVelW));
         mVelH = Math.max(-8000f, Math.min(8000f, mVelH));
+        removeCallbacks(mSafetyDetach);
+        postDelayed(mSafetyDetach, 1400L);
         postOnAnimation(mParallelFrame);
     }
 
@@ -485,11 +494,13 @@ public final class GenieWarpOverlayView extends View {
         float targetW = Math.max(1f, mTargetIconBounds.width());
         float targetH = Math.max(1f, mTargetIconBounds.height());
 
-        float kx = mCloseStiffness * 1.15f;
-        float ky = mCloseStiffness * 0.88f;
-        float ks = mCloseStiffness * 1.10f;
-        float cxDamp = 2f * Math.min(0.96f, mCloseDamping * 1.06f) * (float) Math.sqrt(kx);
-        float cyDamp = 2f * mCloseDamping * (float) Math.sqrt(ky);
+        // Balanced springs so position and size converge together onto the icon (instead of width
+        // finishing early and fading out in mid-air before reaching the icon).
+        float kx = mCloseStiffness * 1.05f;
+        float ky = mCloseStiffness * 1.00f;
+        float ks = mCloseStiffness * 0.95f;
+        float cxDamp = 2f * Math.min(0.96f, mCloseDamping * 1.04f) * (float) Math.sqrt(kx);
+        float cyDamp = 2f * Math.min(0.96f, mCloseDamping * 1.02f) * (float) Math.sqrt(ky);
         float csDamp = 2f * Math.min(0.96f, mCloseDamping * 1.02f) * (float) Math.sqrt(ks);
 
         // Semi-implicit Euler sub-steps (2x) for unconditionally stable 120Hz spring physics.
@@ -507,11 +518,14 @@ public final class GenieWarpOverlayView extends View {
 
         mDrawRect.set(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
         float span = Math.max(1f, mParallelStartW - targetW);
-        float fracLeft = Math.max(0f, Math.min(1f, (w - targetW) / span));
+        float sizeFrac = Math.max(0f, Math.min(1f, (w - targetW) / span));
+        float distNow = (float) Math.hypot(cx - targetCx, cy - targetCy);
+        float posFrac = Math.max(0f, Math.min(1f, distNow / mParallelStartDist));
+        float fracLeft = Math.max(sizeFrac, posFrac);
         mLastOpenFraction = mParallelStartOpenFrac * fracLeft;
         float progress = 1f - mLastOpenFraction;
         mDrawAlpha = Math.min(mParallelStartAlpha,
-                1f - Math.max(0f, Math.min(1f, (progress - 0.68f) / 0.25f)));
+                1f - Math.max(0f, Math.min(1f, (progress - 0.72f) / 0.24f)));
 
         AppWindowDeformation def = mGenie.sample(
                 mLastOpenFraction,
@@ -541,13 +555,12 @@ public final class GenieWarpOverlayView extends View {
             mCornerRadius = Math.min(mBaseCornerRadius, maxCapsule);
         }
 
-        boolean settled = (Math.abs(cx - targetCx) < 1.5f
-                && Math.abs(cy - targetCy) < 1.5f
-                && Math.abs(w - targetW) < 2f
-                && Math.abs(mVelCx) < 40f
-                && Math.abs(mVelCy) < 40f)
-                || mDrawAlpha <= 0.01f
-                || (now - mParallelStartNs) > 700_000_000L;
+        boolean settled = (distNow < 2.5f
+                && Math.abs(w - targetW) < 2.5f
+                && Math.abs(mVelCx) < 50f
+                && Math.abs(mVelCy) < 50f)
+                || (mDrawAlpha <= 0.01f && distNow < Math.max(24f, targetW * 0.45f))
+                || (now - mParallelStartNs) > 1_200_000_000L;
 
         invalidate();
         if (settled) {
@@ -557,11 +570,18 @@ public final class GenieWarpOverlayView extends View {
         }
     }
 
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        detach();
+    }
+
     public void detach() {
         if (mDetached) return;
         mDetached = true;
         mParallelFinishing = false;
         removeCallbacks(mParallelFrame);
+        removeCallbacks(mSafetyDetach);
         getCaptureHandler().removeCallbacksAndMessages(mCaptureToken);
         ViewGroup parent = (ViewGroup) getParent();
         if (parent != null) {
