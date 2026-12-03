@@ -11,15 +11,17 @@ package com.android.launcher3.picked;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.SurfaceControl;
 import android.view.View;
@@ -34,18 +36,33 @@ import android.window.ScreenCaptureInternal;
  */
 public final class GenieWarpOverlayView extends View {
     private static final String TAG = "GenieWarpOverlayView";
-    private static final float CAPTURE_SCALE = 0.55f;
+    private static final float CAPTURE_SCALE = 0.40f;
+    private static final float TARGET_FRAME_RATE = 120f;
     private static final long CROSSFADE_NS = 85_000_000L;
 
     private static volatile Handler sCaptureHandler;
 
+    private static final class CapturedFrame {
+        final Bitmap bitmap;
+        final BitmapShader shader;
+        final int width;
+        final int height;
+
+        CapturedFrame(Bitmap bitmap) {
+            this.bitmap = bitmap;
+            this.shader = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            this.width = bitmap.getWidth();
+            this.height = bitmap.getHeight();
+        }
+    }
+
     private final Ba31kGenieMotion mGenie = new Ba31kGenieMotion();
     private final Matrix mProjMatrix = new Matrix();
+    private final Matrix mShaderMatrix = new Matrix();
     private final float[] mScratch16 = new float[16];
     private final RectF mDrawRect = new RectF();
-    private final Rect mSrcRect = new Rect();
+    private final RectF mSrcRectF = new RectF();
     private final Rect mContentCrop = new Rect();
-    private final Path mClipPath = new Path();
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
     private final boolean mOpening;
@@ -63,17 +80,18 @@ public final class GenieWarpOverlayView extends View {
     private final float mCloseDamping;
 
     private SurfaceControl mLeashCopy;
-    private volatile Bitmap mBitmap;
-    private volatile Bitmap mPrevBitmap;
+    private volatile CapturedFrame mFrame;
+    private volatile CapturedFrame mPrevFrame;
     private volatile long mCrossfadeStartNs = 0L;
     private volatile boolean mSecure = false;
     private volatile boolean mDetached = false;
+    private volatile float mLastOpenFraction = 0f;
 
     private boolean mHasProj = false;
+    private boolean mWasDrawn = false;
     private float mCornerRadius = 0f;
     private float mBaseCornerRadius = 0f;
     private float mDrawAlpha = 0f;
-    private float mLastOpenFraction = 0f;
 
     // Velocity tracking + self-driven parallel completion when WM/Launcher interrupts a close.
     private long mPrevUpdateNs = 0L;
@@ -102,6 +120,9 @@ public final class GenieWarpOverlayView extends View {
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // Vote explicitly for 120Hz VRR while this animation overlay is attached so ARR/VRR
+        // never drops Launcher to 60Hz/90Hz mid-spring.
+        setRequestedFrameRate(TARGET_FRAME_RATE);
 
         mOpening = opening;
         mDroplet = IosAppMotion.isDropletEnabled(context);
@@ -192,7 +213,7 @@ public final class GenieWarpOverlayView extends View {
                 h = sCaptureHandler;
                 if (h == null) {
                     HandlerThread ht = new HandlerThread("GenieCapture",
-                            Process.THREAD_PRIORITY_DISPLAY);
+                            Process.THREAD_PRIORITY_URGENT_DISPLAY);
                     ht.start();
                     h = new Handler(ht.getLooper());
                     sCaptureHandler = h;
@@ -204,24 +225,43 @@ public final class GenieWarpOverlayView extends View {
 
     private void triggerCaptures() {
         Handler h = getCaptureHandler();
+        long now = SystemClock.uptimeMillis();
         if (mOpening) {
-            // Async capture + retries once the app draws its first content frame / replaces splash.
-            long now = android.os.SystemClock.uptimeMillis();
-            h.postAtTime(this::captureOnce, mCaptureToken, now);
-            h.postAtTime(this::captureOnce, mCaptureToken, now + 24L);
-            h.postAtTime(this::captureOnce, mCaptureToken, now + 60L);
-            h.postAtTime(this::captureOnce, mCaptureToken, now + 115L);
+            // Cap SurfaceFlinger captureLayers calls to at most 1-2 per open so the compositor
+            // never drops frames: first capture at +16ms (after first app/splash frame), with a
+            // single fallback retry if frame 0 is still transparent and at most one splash refresh.
+            h.postAtTime(() -> captureOpenInitial(true), mCaptureToken, now + 16L);
         } else {
-            // Closing app is already rendered on screen: capture immediately so frame 0 after
-            // finger lift is warped in 3D Genie + droplet with zero stock rectangle flash.
-            captureOnce();
+            // Never block Launcher's UI thread with a synchronous SurfaceFlinger readback at
+            // finger-lift: capture asynchronously at URGENT_DISPLAY priority so frame 0 renders
+            // smoothly at 120Hz while the live leash bridges the single ~4-6ms capture frame.
+            h.postAtTime(() -> captureOnce(false), mCaptureToken, now);
         }
     }
 
-    private void captureOnce() {
+    private void captureOpenInitial(boolean allowRetry) {
         if (mDetached || mSecure) return;
+        boolean captured = captureOnce(true);
+        if (mDetached || mSecure) return;
+        Handler h = getCaptureHandler();
+        long now = SystemClock.uptimeMillis();
+        if (captured) {
+            // One optional splash-to-content refresh if still well before handoff.
+            h.postAtTime(this::captureOpenRefresh, mCaptureToken, now + 68L);
+        } else if (allowRetry) {
+            h.postAtTime(() -> captureOpenInitial(false), mCaptureToken, now + 24L);
+        }
+    }
+
+    private void captureOpenRefresh() {
+        if (mDetached || mSecure || mLastOpenFraction >= 0.78f) return;
+        captureOnce(false);
+    }
+
+    private boolean captureOnce(boolean checkVisible) {
+        if (mDetached || mSecure) return false;
         SurfaceControl sc = mLeashCopy;
-        if (sc == null || !sc.isValid()) return;
+        if (sc == null || !sc.isValid()) return false;
         try {
             ScreenCaptureInternal.LayerCaptureArgs args =
                     new ScreenCaptureInternal.LayerCaptureArgs.Builder(sc)
@@ -230,31 +270,35 @@ public final class GenieWarpOverlayView extends View {
                             .build();
             ScreenCaptureInternal.ScreenshotHardwareBuffer buf =
                     ScreenCaptureInternal.captureLayers(args);
-            if (buf == null) return;
+            if (buf == null) return false;
             if (buf.containsSecureLayers()) {
                 mSecure = true;
                 postInvalidate();
-                return;
+                return false;
             }
             Bitmap bmp = buf.asBitmap();
-            if (bmp == null || bmp.getWidth() <= 1 || bmp.getHeight() <= 1) return;
+            if (bmp == null || bmp.getWidth() <= 1 || bmp.getHeight() <= 1) return false;
             if (mDetached) {
                 bmp.recycle();
-                return;
+                return false;
             }
             // Skip completely transparent frame-0 captures on app open so we never flash blank.
-            if (mOpening && mBitmap == null && !hasVisiblePixels(bmp)) {
+            if (checkVisible && mFrame == null && !hasVisiblePixels(bmp)) {
                 bmp.recycle();
-                return;
+                return false;
             }
-            mPrevBitmap = mBitmap;
-            mBitmap = bmp;
-            if (mPrevBitmap != null) {
+            CapturedFrame next = new CapturedFrame(bmp);
+            CapturedFrame prev = mFrame;
+            mPrevFrame = prev;
+            mFrame = next;
+            if (prev != null) {
                 mCrossfadeStartNs = System.nanoTime();
             }
             postInvalidate();
+            return true;
         } catch (Throwable t) {
             Log.w(TAG, "captureLayers failed", t);
+            return false;
         }
     }
 
@@ -340,7 +384,7 @@ public final class GenieWarpOverlayView extends View {
                 mDamping,
                 1.0,
                 mOpening,
-                System.nanoTime());
+                nowNs);
 
         // On app open, smoothly relax Genie warp to identity before handoff so the live window
         // lands pixel-perfect full screen with zero shift or pop.
@@ -368,66 +412,80 @@ public final class GenieWarpOverlayView extends View {
         }
 
         boolean active = isActive();
-        invalidate();
+        if (active || mWasDrawn) {
+            invalidate();
+        }
         return active;
     }
 
     public boolean isActive() {
         if (mDetached || mSecure || mDrawAlpha <= 0.01f) return false;
-        Bitmap bmp = mBitmap;
-        if (bmp == null || bmp.isRecycled()) return false;
+        CapturedFrame frame = mFrame;
+        if (frame == null || frame.bitmap.isRecycled()) return false;
         if (mOpening && mLastOpenFraction >= 0.985f) return false;
         return true;
     }
 
-    private void computeSrcRect(Bitmap bmp, Rect out) {
-        int bw = bmp.getWidth();
-        int bh = bmp.getHeight();
+    private void computeSrcRect(int bw, int bh, RectF out) {
         if (mContentCrop.isEmpty() || mCaptureCrop.width() <= 0 || mCaptureCrop.height() <= 0) {
-            out.set(0, 0, bw, bh);
+            out.set(0f, 0f, bw, bh);
             return;
         }
         float sx = bw / (float) mCaptureCrop.width();
         float sy = bh / (float) mCaptureCrop.height();
-        int l = Math.max(0, Math.min(bw - 1, Math.round(mContentCrop.left * sx)));
-        int t = Math.max(0, Math.min(bh - 1, Math.round(mContentCrop.top * sy)));
-        int r = Math.max(l + 1, Math.min(bw, Math.round(mContentCrop.right * sx)));
-        int b = Math.max(t + 1, Math.min(bh, Math.round(mContentCrop.bottom * sy)));
+        float l = Math.max(0f, Math.min(bw - 1f, mContentCrop.left * sx));
+        float t = Math.max(0f, Math.min(bh - 1f, mContentCrop.top * sy));
+        float r = Math.max(l + 1f, Math.min((float) bw, mContentCrop.right * sx));
+        float b = Math.max(t + 1f, Math.min((float) bh, mContentCrop.bottom * sy));
         out.set(l, t, r, b);
+    }
+
+    private void drawFrame(Canvas canvas, CapturedFrame frame, float alpha) {
+        int a = Math.round(alpha * 255f);
+        if (a <= 0) return;
+        computeSrcRect(frame.width, frame.height, mSrcRectF);
+        mShaderMatrix.setRectToRect(mSrcRectF, mDrawRect, Matrix.ScaleToFit.FILL);
+        frame.shader.setLocalMatrix(mShaderMatrix);
+        mPaint.setShader(frame.shader);
+        mPaint.setAlpha(a);
+        // Single-pass analytic GPU rounded rect via BitmapShader (avoids per-frame clipPath
+        // stencil/mask rasterization under the 3x3 projective homography).
+        canvas.drawRoundRect(mDrawRect, mCornerRadius, mCornerRadius, mPaint);
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!isActive()) return;
-        Bitmap bmp = mBitmap;
-        if (bmp == null || bmp.isRecycled()) return;
+        if (!isActive()) {
+            mWasDrawn = false;
+            return;
+        }
+        CapturedFrame frame = mFrame;
+        if (frame == null || frame.bitmap.isRecycled()) {
+            mWasDrawn = false;
+            return;
+        }
+        mWasDrawn = true;
 
         canvas.save();
         if (mHasProj) {
             canvas.concat(mProjMatrix);
         }
-        mClipPath.rewind();
-        mClipPath.addRoundRect(mDrawRect, mCornerRadius, mCornerRadius, Path.Direction.CW);
-        canvas.clipPath(mClipPath);
 
-        Bitmap prev = mPrevBitmap;
+        CapturedFrame prev = mPrevFrame;
         long fadeStart = mCrossfadeStartNs;
         float blend = 1f;
-        if (prev != null && !prev.isRecycled() && fadeStart > 0L) {
+        if (prev != null && !prev.bitmap.isRecycled() && fadeStart > 0L) {
             float t = (System.nanoTime() - fadeStart) / (float) CROSSFADE_NS;
             if (t < 1f) {
                 blend = Math.max(0f, Math.min(1f, t));
-                computeSrcRect(prev, mSrcRect);
-                mPaint.setAlpha(Math.round(mDrawAlpha * 255f));
-                canvas.drawBitmap(prev, mSrcRect, mDrawRect, mPaint);
+                drawFrame(canvas, prev, mDrawAlpha);
             } else {
-                mPrevBitmap = null;
+                mPrevFrame = null;
             }
         }
 
-        computeSrcRect(bmp, mSrcRect);
-        mPaint.setAlpha(Math.round(mDrawAlpha * blend * 255f));
-        canvas.drawBitmap(bmp, mSrcRect, mDrawRect, mPaint);
+        drawFrame(canvas, frame, mDrawAlpha * blend);
+        mPaint.setShader(null);
         canvas.restore();
     }
 
@@ -438,7 +496,8 @@ public final class GenieWarpOverlayView extends View {
      */
     public void finishInParallel() {
         if (mDetached || mParallelFinishing) return;
-        if (mOpening || mSecure || mBitmap == null || mBitmap.isRecycled()
+        CapturedFrame frame = mFrame;
+        if (mOpening || mSecure || frame == null || frame.bitmap.isRecycled()
                 || mDrawRect.isEmpty() || mTargetIconBounds.isEmpty() || mDrawAlpha <= 0.02f) {
             detach();
             return;
@@ -580,6 +639,8 @@ public final class GenieWarpOverlayView extends View {
         if (mDetached) return;
         mDetached = true;
         mParallelFinishing = false;
+        mWasDrawn = false;
+        setRequestedFrameRate(0f);
         removeCallbacks(mParallelFrame);
         removeCallbacks(mSafetyDetach);
         getCaptureHandler().removeCallbacksAndMessages(mCaptureToken);
@@ -596,7 +657,8 @@ public final class GenieWarpOverlayView extends View {
                 } catch (Throwable ignored) {}
             });
         }
-        mBitmap = null;
-        mPrevBitmap = null;
+        mPaint.setShader(null);
+        mFrame = null;
+        mPrevFrame = null;
     }
 }
