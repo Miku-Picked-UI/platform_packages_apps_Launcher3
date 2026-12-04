@@ -61,7 +61,9 @@ public class RectFSpringAnim extends ReleaseCheck {
                 @Override
                 public void setValue(RectFSpringAnim anim, float currentCenterX) {
                     anim.mCurrentCenterX = currentCenterX;
-                    anim.onUpdate();
+                    if (!anim.mIos || (anim.mRectYAnimEnded && anim.mRectScaleAnimEnded)) {
+                        anim.onUpdate();
+                    }
                 }
             };
 
@@ -75,7 +77,9 @@ public class RectFSpringAnim extends ReleaseCheck {
                 @Override
                 public void setValue(RectFSpringAnim anim, float y) {
                     anim.mCurrentY = y;
-                    anim.onUpdate();
+                    if (!anim.mIos || anim.mRectScaleAnimEnded) {
+                        anim.onUpdate();
+                    }
                 }
             };
 
@@ -137,6 +141,8 @@ public class RectFSpringAnim extends ReleaseCheck {
     protected final float mRectDamping;
     private final boolean mCos;
     private final boolean mIos;
+    private final float mStartDist;
+    private boolean mCancelNotified;
     private long mCosStartTime;
 
     public RectFSpringAnim(SpringConfig config) {
@@ -157,6 +163,9 @@ public class RectFSpringAnim extends ReleaseCheck {
         mIos = config.ios;
 
         mCurrentY = getTrackedYFromRect(mStartRect);
+        mStartDist = (float) Math.hypot(
+                mStartRect.centerX() - mTargetRect.centerX(),
+                mCurrentY - getTrackedYFromRect(mTargetRect));
     }
 
     /**
@@ -271,9 +280,12 @@ public class RectFSpringAnim extends ReleaseCheck {
             if ((endX - startX) * xVelocityPxPerS < 0) xVelocityPxPerS *= 0.25f;
             if ((endY - startY) * yVelocityPxPerS < 0) yVelocityPxPerS = 0f;
         } else if (mIos) {
-            // Keep iOS/Genie close arcing smoothly toward the icon without rocketing off-screen.
-            if ((endX - startX) * xVelocityPxPerS < 0) xVelocityPxPerS *= 0.25f;
-            if ((endY - startY) * yVelocityPxPerS < 0) yVelocityPxPerS *= 0.35f;
+            // Turn the closing window home immediately without jumping upward away from lower icons,
+            // and cap toward-target velocity so fast swipes never rocket past top-row icons.
+            if ((endX - startX) * xVelocityPxPerS < 0) xVelocityPxPerS = 0f;
+            if ((endY - startY) * yVelocityPxPerS < 0) yVelocityPxPerS = 0f;
+            xVelocityPxPerS = Utilities.boundToRange(xVelocityPxPerS, -2200f, 2200f);
+            yVelocityPxPerS = Utilities.boundToRange(yVelocityPxPerS, -3000f, 3000f);
         }
 
         final boolean useConfigSprings = mCos || mIos;
@@ -320,9 +332,9 @@ public class RectFSpringAnim extends ReleaseCheck {
                     -velocityPxPerMs.y * 1000 / mStartRect.height()), 0f, 12f);
             mCosStartTime = SystemClock.uptimeMillis();
         } else if (mIos) {
-            // Preserve gentle forward momentum into the icon without snapping the scale spring.
+            // Keep scale velocity modest so size never finishes ahead of position.
             scaleVelocity = Utilities.boundToRange(
-                    -velocityPxPerMs.y * 450f / Math.max(1f, mStartRect.height()), 0f, 3.2f);
+                    -velocityPxPerMs.y * 280f / Math.max(1f, mStartRect.height()), 0f, 1.6f);
         }
         mRectScaleAnim =
                 new SpringAnimation(this, RECT_SCALE_PROGRESS)
@@ -340,6 +352,7 @@ public class RectFSpringAnim extends ReleaseCheck {
                         });
 
         setCanRelease(false);
+        mCancelNotified = false;
         mAnimsStarted = true;
 
         mRectXSpring.start();
@@ -353,6 +366,15 @@ public class RectFSpringAnim extends ReleaseCheck {
 
     public void end() {
         if (mAnimsStarted) {
+            if (mIos && !isEnded() && !mCancelNotified) {
+                // Interrupted before naturally reaching the icon (e.g. invalidateHandler() when
+                // tapping another app mid-close): notify listeners before skipToEnd() so parallel
+                // overlays can capture the live mid-air rect and finish smoothly on their own.
+                mCancelNotified = true;
+                for (OnUpdateListener onUpdateListener : mOnUpdateListeners) {
+                    onUpdateListener.onCancel();
+                }
+            }
             if (mRectXSpring.canSkipToEnd()) {
                 mRectXSpring.skipToEnd();
             }
@@ -419,10 +441,20 @@ public class RectFSpringAnim extends ReleaseCheck {
                             mCurrentY + currentHeight / 2);
                     break;
             }
+            float scaleProgress = Utilities.boundToRange(mCurrentScaleProgress, 0f, 1f);
+            float effectiveProgress = scaleProgress;
+            if (mIos && mStartDist > 1f) {
+                float distNow = (float) Math.hypot(
+                        mCurrentCenterX - mTargetRect.centerX(),
+                        mCurrentY - getTrackedYFromRect(mTargetRect));
+                float posProgress = Utilities.boundToRange(1f - distNow / mStartDist, 0f, 1f);
+                effectiveProgress = Math.min(scaleProgress, posProgress);
+            }
             for (OnUpdateListener onUpdateListener : mOnUpdateListeners) {
                 // Only the rect follows the bounce past the target; progress-driven effects
-                // (alpha, corner radius, home play fraction) stay within [0, 1].
-                onUpdateListener.onUpdate(mCurrentRect, Math.min(1f, mCurrentScaleProgress));
+                // (alpha, corner radius, home play fraction) stay within [0, 1] and wait for both
+                // size and position so the closing app never fades out in mid-air.
+                onUpdateListener.onUpdate(mCurrentRect, effectiveProgress);
             }
         }
     }
@@ -438,7 +470,8 @@ public class RectFSpringAnim extends ReleaseCheck {
     }
 
     public void cancel() {
-        if (mAnimsStarted) {
+        if (mAnimsStarted && !mCancelNotified) {
+            mCancelNotified = true;
             for (OnUpdateListener onUpdateListener : mOnUpdateListeners) {
                 onUpdateListener.onCancel();
             }
@@ -536,15 +569,15 @@ public class RectFSpringAnim extends ReleaseCheck {
                     : rp.getFloat(R.dimen.swipe_up_rect_scale_stiffness);
 
             if (com.android.launcher3.picked.IosAppMotion.isEnabled(context)) {
-                // [Miku-Picked UI / iOneUi] iOS 27 / CPI Genie closing springs with crisp
-                // horizontal lock, gentle curved vertical arc, and elastic landing bounce.
+                // [Miku-Picked UI / iOneUi] iOS 27 / CPI Genie closing springs: keep X/Y slightly
+                // quicker than scale so the closing app always reaches the icon before fading out.
                 float k = com.android.launcher3.picked.IosAppMotion.closeStiffness(context);
                 float d = com.android.launcher3.picked.IosAppMotion.closeDamping(context);
                 stiffnessX = k * 1.15f;
                 dampingX = Math.min(0.96f, d * 1.06f);
-                stiffnessY = k * 0.88f;
-                dampingY = d;
-                rectStiffness = k * 1.10f;
+                stiffnessY = k * 1.12f;
+                dampingY = Math.min(0.95f, d * 1.02f);
+                rectStiffness = k * 0.96f;
                 rectDamping = Math.min(0.96f, d * 1.02f);
                 // Apply our iOS/Genie springs while keeping cos=false so ColorOS's 55ms fade
                 // does not hide the Genie warp window.
@@ -624,9 +657,9 @@ public class RectFSpringAnim extends ReleaseCheck {
                 float d = com.android.launcher3.picked.IosAppMotion.closeDamping(context);
                 stiffnessX = k * 1.15f;
                 dampingX = Math.min(0.96f, d * 1.06f);
-                stiffnessY = k * 0.88f;
-                dampingY = d;
-                rectStiffness = k * 1.10f;
+                stiffnessY = k * 1.12f;
+                dampingY = Math.min(0.95f, d * 1.02f);
+                rectStiffness = k * 0.96f;
                 rectDamping = Math.min(0.96f, d * 1.02f);
                 ios = true;
                 cos = false;

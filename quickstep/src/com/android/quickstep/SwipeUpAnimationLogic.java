@@ -639,10 +639,10 @@ public abstract class SwipeUpAnimationLogic implements
         }
 
         private void cleanUp(boolean cancelled) {
-            if (mGenieOverlay != null) {
-                if (cancelled) {
+            if (mGenieOverlay != null && !mGenieOverlay.isFinishingInParallel()) {
+                if (cancelled || !mGenieOverlay.isNearTarget()) {
                     mGenieOverlay.finishInParallel();
-                } else if (!mGenieOverlay.isFinishingInParallel()) {
+                } else {
                     mGenieOverlay.detach();
                 }
             }

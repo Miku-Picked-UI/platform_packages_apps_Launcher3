@@ -197,7 +197,7 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                 // the alpha to reduce the blur effect behind the window.
                 float iconAlpha = iosMotion
                         // Keep the 3D Genie app window fully visible until the final icon landing.
-                        ? Interpolators.clampToProgress(progress, 0.65f, 0.90f)
+                        ? Interpolators.clampToProgress(progress, 0.72f, 0.94f)
                         : (mSiblingAnimation != null && mSiblingAnimation.isCos()
                                 // [PenguinOS] ColorOS motion: the window hands over to its icon on a
                                 // fixed, quick curve shortly after the finger lifts.
@@ -210,7 +210,7 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
             @Override
             protected float getWindowAlpha(float progress) {
                 if (iosMotion) {
-                    return 1f - Interpolators.clampToProgress(progress, 0.68f, 0.93f);
+                    return 1f - Interpolators.clampToProgress(progress, 0.76f, 0.97f);
                 }
                 if (mSiblingAnimation != null && mSiblingAnimation.isCos()) {
                     return 1 - mSiblingAnimation.getCosFadeProgress();
